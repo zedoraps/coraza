@@ -227,6 +227,9 @@ func (w *WAF) newTransaction(opts Options) *Transaction {
 	tx.interruption = nil
 	tx.detectionOnlyInterruption = nil
 	tx.interruptionStatus = 0
+	tx.auditInterruption = nil
+	tx.auditInterruptionPhase = 0
+	tx.auditInterruptionEnforced = false
 	tx.Logdata = "" // Deprecated, this variable is not used. Logdata for each matched rule is stored in the MatchData field.
 	tx.SkipAfter = ""
 	tx.AuditEngine = w.AuditEngine
