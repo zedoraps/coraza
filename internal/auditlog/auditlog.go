@@ -87,6 +87,9 @@ type Transaction struct {
 	Producer_        *TransactionProducer `json:"producer,omitempty"`
 	HighestSeverity_ string               `json:"highest_severity"`
 	IsInterrupted_   bool                 `json:"is_interrupted"`
+	// Interruption_ is recorded with part H; nil when no rule interrupted,
+	// or would have interrupted in DetectionOnly.
+	Interruption_ *TransactionInterruption `json:"interruption,omitempty"`
 }
 
 var _ plugintypes.AuditLogTransaction = Transaction{}
@@ -150,6 +153,40 @@ func (t Transaction) HighestSeverity() string {
 func (t Transaction) IsInterrupted() bool {
 	return t.IsInterrupted_
 }
+
+// Interruption returns what the engine decided to interrupt, or would have
+// in DetectionOnly, or nil. It is not part of
+// plugintypes.AuditLogTransaction, so that existing implementations of that
+// interface keep compiling.
+func (t Transaction) Interruption() *TransactionInterruption {
+	return t.Interruption_
+}
+
+// TransactionInterruption is the interruption of a transaction: the first
+// one raised, or in DetectionOnly the one that would have been raised.
+type TransactionInterruption struct {
+	// RuleID_ is the id of the rule that interrupted; 0 for a body limit.
+	RuleID_ int `json:"rule_id"`
+	// Action_ is the disruptive action: deny, drop or redirect.
+	Action_ string `json:"action"`
+	// Status_ is the status of the interruption (403 by default for a drop,
+	// which sends no response at all).
+	Status_ int `json:"status"`
+	// Data_ is the interruption's data, the target of a redirect.
+	Data_ string `json:"data,omitempty"`
+	// Phase_ is the phase the interruption was raised in.
+	Phase_ int `json:"phase"`
+	// Enforced_ is false for the would-be interruption of DetectionOnly and
+	// for one raised in the logging phase, after the response was sent.
+	Enforced_ bool `json:"enforced"`
+}
+
+func (ti *TransactionInterruption) RuleID() int    { return ti.RuleID_ }
+func (ti *TransactionInterruption) Action() string { return ti.Action_ }
+func (ti *TransactionInterruption) Status() int    { return ti.Status_ }
+func (ti *TransactionInterruption) Data() string   { return ti.Data_ }
+func (ti *TransactionInterruption) Phase() int     { return ti.Phase_ }
+func (ti *TransactionInterruption) Enforced() bool { return ti.Enforced_ }
 
 // TransactionResponse contains response specific
 // information
