@@ -69,6 +69,22 @@ type ExpectedOutput struct {
 	// AuditLogStatus is the response status recorded in the audit log
 	// (part F). Zero means it is not checked.
 	AuditLogStatus int `yaml:"audit_log_status,omitempty"`
+	// AuditLogInterruption is the interruption recorded in the audit log
+	// (part H). Nil means it is not checked.
+	AuditLogInterruption *ExpectedAuditLogInterruption `yaml:"audit_log_interruption,omitempty"`
+}
+
+// ExpectedAuditLogInterruption is the interruption expected in the audit log.
+// With Absent set, the audit log must record none; the other fields must
+// match exactly otherwise.
+type ExpectedAuditLogInterruption struct {
+	Absent   bool   `yaml:"absent,omitempty"`
+	RuleID   int    `yaml:"rule_id,omitempty"`
+	Action   string `yaml:"action,omitempty"`
+	Status   int    `yaml:"status,omitempty"`
+	Data     string `yaml:"data,omitempty"`
+	Phase    int    `yaml:"phase,omitempty"`
+	Enforced bool   `yaml:"enforced,omitempty"`
 }
 
 // ExpectedInterruption contains the expected interruption results for a test
