@@ -152,9 +152,21 @@ func TestOCSFFormatter(t *testing.T) {
 			}
 		}
 
-		// validate Enrichments (Rule Matches)
-		if wra.Enrichments[0].Name != al.Messages()[0].Data().Msg() {
-			t.Errorf("failed to match audit log data, \ngot: %s\nexpected: %s", wra.Enrichments[0].Name, al.Messages()[0].Data().Msg())
+		// validate Enrichments (Rule Matches): one per message that carries rule data,
+		// none for the error-log-only messages of part H without K
+		var wantEnrichments []string
+		for _, m := range al.Messages() {
+			if md, ok := m.Data().(*MessageData); ok && md != nil {
+				wantEnrichments = append(wantEnrichments, md.Msg())
+			}
+		}
+		if len(wra.Enrichments) != len(wantEnrichments) {
+			t.Fatalf("failed to match the number of enrichments, \ngot: %d\nexpected: %d", len(wra.Enrichments), len(wantEnrichments))
+		}
+		for i, want := range wantEnrichments {
+			if wra.Enrichments[i].Name != want {
+				t.Errorf("failed to match audit log data, \ngot: %s\nexpected: %s", wra.Enrichments[i].Name, want)
+			}
 		}
 
 		// validate Schema
@@ -532,6 +544,40 @@ func createAuditLogs() []*Log {
 					Msg_: "some message",
 					Raw_: "SecAction \"id:100\"",
 				},
+			},
+		},
+	})
+
+	// Test case for parts H without K: the transaction records only the error
+	// log line of each matched rule, and the messages carry no rule data
+	transactionLogs = append(transactionLogs, &Log{
+		Parts_: []types.AuditLogPart{
+			types.AuditLogPartRequestHeaders,
+			types.AuditLogPartRequestBody,
+			types.AuditLogPartResponseHeaders,
+			types.AuditLogPartAuditLogTrailer,
+		},
+		Transaction_: Transaction{
+			Timestamp_:     "02/Jan/2006:15:04:20 -0700",
+			UnixTimestamp_: 1136239460,
+			ID_:            "h-without-k",
+			IsInterrupted_: true,
+			Request_: &TransactionRequest{
+				URI_:      "/?q=attack",
+				Method_:   "GET",
+				Protocol_: "HTTP/1.1",
+			},
+			Response_: &TransactionResponse{
+				Status_: 403,
+			},
+			Producer_: &TransactionProducer{
+				Connector_: "some connector",
+				Version_:   "1.2.3",
+			},
+		},
+		Messages_: []plugintypes.AuditLogMessage{
+			Message{
+				ErrorMessage_: `[client "127.0.0.1"] Coraza: Access denied (phase 1). some message [id "100"]`,
 			},
 		},
 	})
