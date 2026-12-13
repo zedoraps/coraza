@@ -207,3 +207,52 @@ func TestJSONFormatterPartJ(t *testing.T) {
 		})
 	}
 }
+
+// TestJSONFormatterInterruption pins the wire format of the interruption
+// object; the engine profiles assert its content.
+func TestJSONFormatterInterruption(t *testing.T) {
+	tests := []struct {
+		name         string
+		interruption *TransactionInterruption
+		want         string
+	}{
+		{
+			name:         "redirect",
+			interruption: &TransactionInterruption{RuleID_: 2, Action_: "redirect", Status_: 302, Data_: "https://example.com/", Phase_: 1, Enforced_: true},
+			want:         `"interruption":{"rule_id":2,"action":"redirect","status":302,"data":"https://example.com/","phase":1,"enforced":true}`,
+		},
+		{
+			name:         "body limit, no data",
+			interruption: &TransactionInterruption{RuleID_: 0, Action_: "deny", Status_: 413, Phase_: 2, Enforced_: true},
+			want:         `"interruption":{"rule_id":0,"action":"deny","status":413,"phase":2,"enforced":true}`,
+		},
+		{
+			name: "no interruption",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			al := &Log{Transaction_: Transaction{ID_: "abc", Interruption_: tt.interruption}}
+			data, err := (&jsonFormatter{}).Format(al)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.want == "" {
+				if strings.Contains(string(data), `"interruption"`) {
+					t.Fatalf("unexpected interruption in %s", data)
+				}
+				return
+			}
+			if !strings.Contains(string(data), tt.want) {
+				t.Fatalf("expected %s in %s", tt.want, data)
+			}
+			var back Log
+			if err := json.Unmarshal(data, &back); err != nil {
+				t.Fatal(err)
+			}
+			if got := back.Transaction_.Interruption(); got == nil || *got != *tt.interruption {
+				t.Fatalf("round trip: got %+v, want %+v", got, tt.interruption)
+			}
+		})
+	}
+}

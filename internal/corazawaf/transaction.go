@@ -67,6 +67,14 @@ type Transaction struct {
 	// the interruption was a drop, which sends no response at all.
 	interruptionStatus int
 
+	// auditInterruption is the first interruption of the transaction, the
+	// would-be one in DetectionOnly, and auditInterruptionPhase the phase it
+	// was raised in. They are kept for the audit log (part H), since
+	// interruption can be replaced by a later logging-phase interruption.
+	auditInterruption         *types.Interruption
+	auditInterruptionPhase    types.RulePhase
+	auditInterruptionEnforced bool
+
 	// This is used to store log messages
 	// Deprecated since Coraza 3.0.5: this variable is not used, logdata values are stored in the matched rules
 	Logdata string
@@ -372,13 +380,33 @@ func (tx *Transaction) Collection(idx variables.RuleVariable) collection.Collect
 // logging phase, after the response has been sent, the status it gives
 // the client.
 func (tx *Transaction) setInterruption(interruption *types.Interruption) {
+	tx.setInterruptionInPhase(interruption, tx.lastPhase)
+}
+
+// setInterruptionInPhase is setInterruption for an interruption raised in a
+// given phase. Body limit interruptions are raised while the body is
+// written, before its phase has been evaluated.
+func (tx *Transaction) setInterruptionInPhase(interruption *types.Interruption, phase types.RulePhase) {
 	tx.interruption = interruption
 	if interruption == nil {
 		tx.interruptionStatus = 0
 		return
 	}
-	if tx.interruptionStatus == 0 && tx.lastPhase != types.PhaseLogging && interruption.Action != "drop" {
+	if tx.interruptionStatus == 0 && phase != types.PhaseLogging && interruption.Action != "drop" {
 		tx.interruptionStatus = interruption.Status
+	}
+	// An interruption raised in the logging phase comes after the response
+	// was sent and changes nothing for the client.
+	tx.recordAuditInterruption(interruption, phase, phase != types.PhaseLogging)
+}
+
+// recordAuditInterruption keeps the first interruption, enforced or not, for
+// the audit log.
+func (tx *Transaction) recordAuditInterruption(interruption *types.Interruption, phase types.RulePhase, enforced bool) {
+	if tx.auditInterruption == nil {
+		tx.auditInterruption = interruption
+		tx.auditInterruptionPhase = phase
+		tx.auditInterruptionEnforced = enforced
 	}
 }
 
@@ -399,6 +427,9 @@ func (tx *Transaction) Interrupt(interruption *types.Interruption) {
 		// if the engine was on.
 		if tx.detectionOnlyInterruption == nil {
 			tx.detectionOnlyInterruption = interruption
+		}
+		if interruption != nil {
+			tx.recordAuditInterruption(interruption, tx.lastPhase, false)
 		}
 	}
 }
@@ -1153,12 +1184,12 @@ func (tx *Transaction) ProcessRequestHeaders() *types.Interruption {
 	return tx.interruption
 }
 
-func setAndReturnBodyLimitInterruption(tx *Transaction, status int) (*types.Interruption, int, error) {
+func setAndReturnBodyLimitInterruption(tx *Transaction, status int, phase types.RulePhase) (*types.Interruption, int, error) {
 	tx.debugLogger.Warn().Msg("Disrupting transaction with body size above the configured limit (Action Reject)")
-	tx.setInterruption(&types.Interruption{
+	tx.setInterruptionInPhase(&types.Interruption{
 		Status: status,
 		Action: "deny",
-	})
+	}, phase)
 	return tx.interruption, 0, nil
 }
 
@@ -1235,7 +1266,7 @@ func (tx *Transaction) WriteRequestBody(b []byte) (*types.Interruption, int, err
 		tx.variables.inboundDataError.Set("1")
 		if tx.requestBodyLimitAction() == types.BodyLimitActionReject {
 			// We interrupt this transaction in case RequestBodyLimitAction is Reject
-			return setAndReturnBodyLimitInterruption(tx, 413)
+			return setAndReturnBodyLimitInterruption(tx, 413, types.PhaseRequestBody)
 		}
 
 		if tx.requestBodyLimitAction() == types.BodyLimitActionProcessPartial {
@@ -1301,7 +1332,7 @@ func (tx *Transaction) ReadRequestBodyFrom(r io.Reader) (*types.Interruption, in
 		if tx.requestBodyBuffer.length+writingBytes >= tx.RequestBodyLimit {
 			tx.variables.inboundDataError.Set("1")
 			if tx.requestBodyLimitAction() == types.BodyLimitActionReject {
-				return setAndReturnBodyLimitInterruption(tx, 413)
+				return setAndReturnBodyLimitInterruption(tx, 413, types.PhaseRequestBody)
 			}
 
 			if tx.requestBodyLimitAction() == types.BodyLimitActionProcessPartial {
@@ -1322,7 +1353,7 @@ func (tx *Transaction) ReadRequestBodyFrom(r io.Reader) (*types.Interruption, in
 	if tx.requestBodyBuffer.length == tx.RequestBodyLimit {
 		tx.variables.inboundDataError.Set("1")
 		if tx.requestBodyLimitAction() == types.BodyLimitActionReject {
-			return setAndReturnBodyLimitInterruption(tx, 413)
+			return setAndReturnBodyLimitInterruption(tx, 413, types.PhaseRequestBody)
 		}
 
 		if tx.requestBodyLimitAction() == types.BodyLimitActionProcessPartial {
@@ -1536,7 +1567,7 @@ func (tx *Transaction) WriteResponseBody(b []byte) (*types.Interruption, int, er
 		tx.variables.outboundDataError.Set("1")
 		if tx.responseBodyLimitAction() == types.BodyLimitActionReject {
 			// We interrupt this transaction in case ResponseBodyLimitAction is Reject
-			return setAndReturnBodyLimitInterruption(tx, 500)
+			return setAndReturnBodyLimitInterruption(tx, 500, types.PhaseResponseBody)
 		}
 
 		if tx.responseBodyLimitAction() == types.BodyLimitActionProcessPartial {
@@ -1587,7 +1618,7 @@ func (tx *Transaction) ReadResponseBodyFrom(r io.Reader) (*types.Interruption, i
 		if tx.responseBodyBuffer.length+writingBytes >= tx.ResponseBodyLimit {
 			tx.variables.outboundDataError.Set("1")
 			if tx.responseBodyLimitAction() == types.BodyLimitActionReject {
-				return setAndReturnBodyLimitInterruption(tx, 500)
+				return setAndReturnBodyLimitInterruption(tx, 500, types.PhaseResponseBody)
 			}
 
 			if tx.responseBodyLimitAction() == types.BodyLimitActionProcessPartial {
@@ -1608,7 +1639,7 @@ func (tx *Transaction) ReadResponseBodyFrom(r io.Reader) (*types.Interruption, i
 	if tx.responseBodyBuffer.length == tx.ResponseBodyLimit {
 		tx.variables.outboundDataError.Set("1")
 		if tx.responseBodyLimitAction() == types.BodyLimitActionReject {
-			return setAndReturnBodyLimitInterruption(tx, 500)
+			return setAndReturnBodyLimitInterruption(tx, 500, types.PhaseResponseBody)
 		}
 
 		if tx.responseBodyLimitAction() == types.BodyLimitActionProcessPartial {
@@ -1916,6 +1947,7 @@ func (tx *Transaction) AuditLog() *auditlog.Log {
 			al.Transaction_.Response_.Headers_ = tx.variables.responseHeaders.Data()
 		case types.AuditLogPartAuditLogTrailer:
 			auditLogPartAuditLogTrailerSet = true
+			al.Transaction_.Interruption_ = tx.auditLogInterruption()
 			al.Transaction_.Producer_ = &auditlog.TransactionProducer{
 				Connector_:  tx.WAF.ProducerConnector,
 				Version_:    tx.WAF.ProducerConnectorVersion,
@@ -1988,6 +2020,27 @@ func (tx *Transaction) AuditLog() *auditlog.Log {
 	}
 
 	return al
+}
+
+// auditLogInterruption returns the interruption recorded in the audit log:
+// the first one of the transaction, or the one that would have happened in
+// DetectionOnly. It is enforced when it actually interrupted the transaction
+// (engine On, or a body limit with SecRequestBodyLimitAction or
+// SecResponseBodyLimitAction Reject) before the logging phase, i.e. before
+// the response was sent.
+func (tx *Transaction) auditLogInterruption() *auditlog.TransactionInterruption {
+	it := tx.auditInterruption
+	if it == nil {
+		return nil
+	}
+	return &auditlog.TransactionInterruption{
+		RuleID_:   it.RuleID,
+		Action_:   it.Action,
+		Status_:   it.Status,
+		Data_:     it.Data,
+		Phase_:    int(tx.auditInterruptionPhase),
+		Enforced_: tx.auditInterruptionEnforced,
+	}
 }
 
 const (

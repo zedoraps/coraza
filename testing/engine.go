@@ -252,6 +252,28 @@ func (t *Test) OutputErrors() []string {
 			errors = append(errors, fmt.Sprintf("AuditLogStatus: expected: '%d', got: '%d'", want, got))
 		}
 	}
+	if want := t.ExpectedOutput.AuditLogInterruption; want != nil {
+		tx, ok := t.transaction.(interface{ AuditLog() *auditlog.Log })
+		if !ok {
+			errors = append(errors, "AuditLogInterruption: transaction does not expose its audit log")
+		} else {
+			got := tx.AuditLog().Transaction_.Interruption()
+			switch {
+			case want.Absent && got != nil:
+				errors = append(errors, fmt.Sprintf("AuditLogInterruption: expected none, got: %+v", *got))
+			case !want.Absent && got == nil:
+				errors = append(errors, "AuditLogInterruption: expected an interruption, got none")
+			case !want.Absent:
+				gotCmp := profile.ExpectedAuditLogInterruption{
+					RuleID: got.RuleID(), Action: got.Action(), Status: got.Status(),
+					Data: got.Data(), Phase: got.Phase(), Enforced: got.Enforced(),
+				}
+				if gotCmp != *want {
+					errors = append(errors, fmt.Sprintf("AuditLogInterruption: expected: %+v, got: %+v", *want, gotCmp))
+				}
+			}
+		}
+	}
 	/*
 		if rc := t.ExpectedOutput.Status; rc != 0 {
 			// do nothing
