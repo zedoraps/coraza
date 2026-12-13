@@ -83,11 +83,17 @@ func (f ocsfFormatter) getMatchDetails(al plugintypes.AuditLog) []*objects.Enric
 	matchDetails := []*objects.Enrichment{}
 
 	for _, match := range al.Messages() {
-		matchData, _ := json.Marshal(match.Data())
+		data := match.Data()
+		// With part H and without part K a message carries only the error log
+		// line and no rule data; Data() then holds a nil *MessageData.
+		if md, ok := data.(*MessageData); data == nil || (ok && md == nil) {
+			continue
+		}
+		matchData, _ := json.Marshal(data)
 		matchDetails = append(matchDetails, &objects.Enrichment{
 			Data:  string(matchData),
-			Name:  match.Data().Msg(),
-			Value: match.Data().Data(),
+			Name:  data.Msg(),
+			Value: data.Data(),
 		})
 	}
 
