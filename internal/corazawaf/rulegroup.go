@@ -288,10 +288,22 @@ RulesLoop:
 		earlyLoggingAfterAllow := multiphaseEvaluation &&
 			tx.AllowType == corazatypes.AllowTypeAll && phase != types.PhaseLogging
 
+		var auditInterruptionBefore *types.Interruption
+		interruptionStatusBefore := tx.interruptionStatus
+		if earlyLoggingAfterAllow {
+			auditInterruptionBefore = tx.auditInterruption
+		}
 		r.Evaluate(phase, tx, transformationCache)
 		if earlyLoggingAfterAllow {
 			tx.AllowType = corazatypes.AllowTypeAll
 			tx.interruption = nil
+			// For the audit log too, an interruption of such a rule is one raised in the
+			// logging phase: it gives the client no status and is not enforced.
+			tx.interruptionStatus = interruptionStatusBefore
+			if auditInterruptionBefore == nil && tx.auditInterruption != nil {
+				tx.auditInterruptionPhase = types.PhaseLogging
+				tx.auditInterruptionEnforced = false
+			}
 		}
 		tx.Capture = false // we reset captures
 		usedRules++
