@@ -344,3 +344,45 @@ SecRule REQUEST_HEADERS:X-Logging "@streq deny" "id:5,phase:5,deny,status:403,lo
 SecAction "id:6,phase:3,deny,status:403,log"
 `,
 })
+
+var _ = profile.RegisterProfile(profile.Profile{
+	Meta: profile.Meta{
+		Author:      "zedoraps",
+		Description: "The audit log treats a logging phase rule evaluated early after a plain allow as a logging phase interruption",
+		Enabled:     true,
+		Name:        "multiphase_allow_audit_log.yaml",
+	},
+	Tests: []profile.Test{
+		{
+			// Rule 2 is a phase 5 rule that multiphase evaluation runs in phase 1, after the
+			// plain allow of rule 1. Its deny does not interrupt the allowed request, so the
+			// audit log must not report its status as the one the client received, and
+			// must record its interruption as raised in the logging phase, not enforced.
+			Title: "plain allow and an early logging phase deny in the audit log",
+			Stages: []profile.Stage{
+				{
+					Stage: profile.SubStage{
+						Input: profile.StageInput{
+							URI:     "/allow_me",
+							Headers: map[string]string{"X-Logging": "deny"},
+						},
+						Output: profile.ExpectedOutput{
+							TriggeredRules: []int{1, 2},
+							AuditLogStatus: 200,
+							AuditLogInterruption: &profile.ExpectedAuditLogInterruption{
+								RuleID: 2, Action: "deny", Status: 403, Phase: 5, Enforced: false,
+							},
+						},
+					},
+				},
+			},
+		},
+	},
+	Rules: `
+SecRuleEngine On
+SecAuditEngine On
+SecAuditLogParts ABFHZ
+SecRule REQUEST_URI "@beginsWith /allow_me" "id:1,phase:1,allow"
+SecRule REQUEST_HEADERS:X-Logging "@streq deny" "id:2,phase:5,deny,status:403,log"
+`,
+})
