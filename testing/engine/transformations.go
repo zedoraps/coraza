@@ -331,3 +331,49 @@ var _ = profile.RegisterProfile(profile.Profile{
 SecRule REQUEST_HEADERS:test2 "@streq 456" "id:779, phase:1, log, t:length, t:None"
 `,
 })
+
+// Values of a repeated urlencoded body parameter share one key string. The
+// per-phase transformation cache must not hand one of them the transformed value
+// of the other, whatever position each rule sees them at: rule 100 sees the GET
+// argument first and the two body values at positions 1 and 2, while rules 101
+// and 102 (a key selector, and a ctl exclusion of the GET argument) see the body
+// values at positions 0 and 1.
+var _ = profile.RegisterProfile(profile.Profile{
+	Meta: profile.Meta{
+		Author:      "zedoraps",
+		Description: "Transformation cache keeps repeated argument values apart",
+		Enabled:     true,
+		Name:        "transformation_cache_repeated_keys.yaml",
+	},
+	Tests: []profile.Test{
+		{
+			Title: "transformation cache with repeated keys",
+			Stages: []profile.Stage{
+				{
+					Stage: profile.SubStage{
+						Input: profile.StageInput{
+							URI:    "/?a=1",
+							Method: "POST",
+							Headers: map[string]string{
+								"content-type": "application/x-www-form-urlencoded",
+							},
+							Data: "dedication%5B%5D=harmless&dedication%5B%5D=%3CScript%3Ealert(1)%3C%2FScript%3E",
+						},
+						Output: profile.ExpectedOutput{
+							TriggeredRules:    []int{101, 102},
+							NonTriggeredRules: []int{100},
+						},
+					},
+				},
+			},
+		},
+	},
+	Rules: `
+SecRuleEngine On
+SecRequestBodyAccess On
+SecRule REQUEST_URI "@unconditionalMatch" "id:10,phase:1,pass,nolog,ctl:ruleRemoveTargetById=102;ARGS:a"
+SecRule ARGS "@rx ^never$" "id:100,phase:2,pass,log,t:none,t:lowercase"
+SecRule ARGS:dedication[] "@rx <script" "id:101,phase:2,pass,log,t:none,t:lowercase"
+SecRule ARGS "@rx <script" "id:102,phase:2,pass,log,t:none,t:lowercase"
+`,
+})
