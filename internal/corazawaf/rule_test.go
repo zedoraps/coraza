@@ -938,45 +938,82 @@ func TestTransformationCacheAcrossRules(t *testing.T) {
 }
 
 // TestTransformationCacheRepeatedKeys: values stored under one key share the key
-// string, so the cache must tell them apart by value: rule 2 has to see "0" on every
-// request, whatever order ARGS_GET returns its values in. It is not a profile because
-// a regression only shows on some map iteration orders, so it needs many runs.
+// string, so the cache must tell them apart by value: rules 1 and 2 have to see "0"
+// on every request, whatever order ARGS returns its values in. The rows cover GET
+// arguments and a urlencoded body, whose processor stores the values of a repeated
+// parameter with Map.Set. It is not a profile because a regression only shows on
+// some map iteration orders, so it needs many runs.
 func TestTransformationCacheRepeatedKeys(t *testing.T) {
 	ident := func(v string) (string, bool, error) { return v, false, nil }
-	waf := NewWAF()
-	waf.RuleEngine = types.RuleEngineOn
-	for _, id := range []int{1, 2} {
-		r := NewRule()
-		r.ID_, r.LogID_, r.Phase_ = id, strconv.Itoa(id), types.PhaseRequestHeaders
-		if err := r.AddVariable(variables.ArgsGet, "", false); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.AddTransformation("ident", ident); err != nil {
-			t.Fatal(err)
-		}
-		r.SetOperator(&dummyEqOperator{}, "@eq", "0") // matches only "0"
-		if err := waf.Rules.Add(r); err != nil {
-			t.Fatal(err)
-		}
+	tests := []struct {
+		name     string
+		phase    types.RulePhase
+		variable variables.RuleVariable
+		feed     func(t *testing.T, tx *Transaction)
+	}{
+		{
+			name:     "GET arguments",
+			phase:    types.PhaseRequestHeaders,
+			variable: variables.ArgsGet,
+			feed: func(t *testing.T, tx *Transaction) {
+				tx.AddGetRequestArgument("q", "benign")
+				tx.AddGetRequestArgument("q", "0")
+				for _, k := range []string{"a", "b", "c", "d", "e", "f"} {
+					tx.AddGetRequestArgument(k, "x")
+				}
+				tx.ProcessRequestHeaders()
+			},
+		},
+		{
+			name:     "urlencoded body",
+			phase:    types.PhaseRequestBody,
+			variable: variables.Args,
+			feed: func(t *testing.T, tx *Transaction) {
+				tx.AddRequestHeader("Content-Type", "application/x-www-form-urlencoded")
+				tx.ProcessRequestHeaders()
+				if _, _, err := tx.WriteRequestBody([]byte("q=benign&q=0&a=x&b=x&c=x&d=x&e=x&f=x")); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tx.ProcessRequestBody(); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
 	}
-	for i := range 2000 {
-		tx := waf.NewTransaction()
-		tx.AddGetRequestArgument("q", "benign")
-		tx.AddGetRequestArgument("q", "0")
-		for _, k := range []string{"a", "b", "c", "d", "e", "f"} {
-			tx.AddGetRequestArgument(k, "x")
-		}
-		tx.ProcessRequestHeaders()
-		matched := false
-		for _, mr := range tx.matchedRules {
-			matched = matched || mr.Rule().ID() == 2
-		}
-		if err := tx.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if !matched {
-			t.Fatalf("iteration %d: rule 2 did not see the repeated key's second value", i)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			waf := NewWAF()
+			waf.RuleEngine = types.RuleEngineOn
+			waf.RequestBodyAccess = true
+			for _, id := range []int{1, 2} {
+				r := NewRule()
+				r.ID_, r.LogID_, r.Phase_ = id, strconv.Itoa(id), tt.phase
+				if err := r.AddVariable(tt.variable, "", false); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.AddTransformation("ident", ident); err != nil {
+					t.Fatal(err)
+				}
+				r.SetOperator(&dummyEqOperator{}, "@eq", "0") // matches only "0"
+				if err := waf.Rules.Add(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := range 2000 {
+				tx := waf.NewTransaction()
+				tt.feed(t, tx)
+				matched := map[int]bool{}
+				for _, mr := range tx.matchedRules {
+					matched[mr.Rule().ID()] = true
+				}
+				if err := tx.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if !matched[1] || !matched[2] {
+					t.Fatalf("iteration %d: a rule did not see the repeated key's second value (matched %v)", i, matched)
+				}
+			}
+		})
 	}
 }
 
