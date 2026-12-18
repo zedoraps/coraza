@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -612,6 +613,107 @@ func TestAuditLogNativeParts(t *testing.T) {
 			}
 			if !strings.HasSuffix(strings.TrimSpace(record), "-Z--") {
 				t.Errorf("expected record to end with the Z boundary, got:\n%s", record)
+			}
+		})
+	}
+}
+
+// TestAuditLogRelevantOnlyWritten checks the record the JSON serial writer
+// emits with RelevantOnly. It is not a profile: the harness asserts the
+// record the transaction would build, not whether one was written.
+func TestAuditLogRelevantOnlyWritten(t *testing.T) {
+	tests := []struct {
+		name           string
+		relevantStatus string
+		rules          string
+		uri            string
+		// wantStatus and wantInterruption are only checked when a record is
+		// expected; nil means none.
+		wantStatus       int
+		wantInterruption *auditlog.TransactionInterruption
+	}{
+		{
+			// The rule marks the transaction, so its status need not be relevant.
+			name:           "marked deny with a status that is not relevant",
+			relevantStatus: "^5",
+			rules:          `SecRule REQUEST_URI "@streq /marked" "id:1,phase:1,log,status:429,deny"`,
+			uri:            "/marked",
+			wantStatus:     429,
+			wantInterruption: &auditlog.TransactionInterruption{
+				RuleID_: 1, Action_: "deny", Status_: 429, Phase_: 1, Enforced_: true,
+			},
+		},
+		{
+			// The client received the 403 of rule 2; the logging phase deny of
+			// rule 3 comes after it and must not make the transaction irrelevant.
+			name:           "unmarked deny followed by a logging phase deny",
+			relevantStatus: "^403$",
+			rules: `
+SecRule REQUEST_URI "@streq /replaced" "id:1,phase:1,pass,nolog,setvar:tx.late=1"
+SecRule REQUEST_URI "@streq /replaced" "id:2,phase:1,nolog,status:403,deny"
+SecRule TX:late "@eq 1" "id:3,phase:5,nolog,status:500,deny"`,
+			uri:        "/replaced",
+			wantStatus: 403,
+			wantInterruption: &auditlog.TransactionInterruption{
+				RuleID_: 2, Action_: "deny", Status_: 403, Phase_: 1, Enforced_: true,
+			},
+		},
+		{
+			// The client received the backend's 200; a logging phase deny with a
+			// relevant status does not change that.
+			name:           "unmarked logging phase deny only",
+			relevantStatus: "^403$",
+			rules: `
+SecRule REQUEST_URI "@streq /late" "id:1,phase:1,pass,nolog,setvar:tx.late=1"
+SecRule TX:late "@eq 1" "id:3,phase:5,nolog,status:403,deny"`,
+			uri: "/late",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			waf := corazawaf.NewWAF()
+			parser := seclang.NewParser(waf)
+			path := filepath.Join(t.TempDir(), "audit.log")
+			if err := parser.FromString(fmt.Sprintf(`
+SecRuleEngine On
+SecAuditEngine RelevantOnly
+SecAuditLogFormat json
+SecAuditLogType serial
+SecAuditLogParts ABFHZ
+SecAuditLog %s
+SecAuditLogRelevantStatus "%s"
+%s`, path, tt.relevantStatus, tt.rules)); err != nil {
+				t.Fatal(err)
+			}
+			tx := waf.NewTransaction()
+			tx.ProcessURI(tt.uri, "GET", "HTTP/1.1")
+			if tx.ProcessRequestHeaders() == nil {
+				tx.ProcessResponseHeaders(200, "HTTP/1.1")
+			}
+			tx.ProcessLogging()
+			if err := tx.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			data, err := os.ReadFile(path)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if tt.wantInterruption == nil {
+				if len(data) != 0 {
+					t.Fatalf("expected no audit record, got %s", data)
+				}
+				return
+			}
+			var al auditlog.Log
+			if err := json.Unmarshal(data, &al); err != nil {
+				t.Fatalf("expected an audit record, got %q: %v", data, err)
+			}
+			if got := al.Transaction().Response().Status(); got != tt.wantStatus {
+				t.Errorf("part F status: got %d, want %d", got, tt.wantStatus)
+			}
+			if got := al.Transaction_.Interruption(); got == nil || *got != *tt.wantInterruption {
+				t.Errorf("interruption: got %+v, want %+v", got, *tt.wantInterruption)
 			}
 		})
 	}

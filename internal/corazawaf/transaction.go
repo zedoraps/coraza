@@ -1756,10 +1756,19 @@ func (tx *Transaction) ProcessLogging() {
 	// https://github.com/corazawaf/coraza/issues/1809
 	if tx.AuditEngine == types.AuditEngineRelevantOnly && !tx.audit {
 		re := tx.WAF.AuditLogRelevantStatus
+		// The status is the one the client received, as in part F: that of
+		// the first interruption enforced before the logging phase, or the
+		// backend's. An interruption raised in the logging phase, after the
+		// response was sent, does not change it, even though it replaces
+		// tx.interruption. A drop is relevant by its own status, as before,
+		// although part F logs 0 for it.
 		status := tx.variables.responseStatus.Get()
-		if tx.IsInterrupted() {
-			status = strconv.Itoa(tx.interruption.Status)
-		} else if tx.IsDetectionOnlyInterrupted() {
+		switch it := tx.enforcedInterruption; {
+		case it != nil && it.Action == "drop":
+			status = strconv.Itoa(it.Status)
+		case it != nil:
+			status = strconv.Itoa(tx.auditLogResponseStatus())
+		case tx.IsDetectionOnlyInterrupted():
 			// This allows to check for relevant status even in detection only mode.
 			// Fixes https://github.com/corazawaf/coraza/issues/1333
 			status = strconv.Itoa(tx.detectionOnlyInterruption.Status)
