@@ -261,7 +261,6 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{42},
-							AuditLogStatus: new(500),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 500,
 								Data:   "",
@@ -285,6 +284,25 @@ var _ = profile.RegisterProfile(profile.Profile{
 								Data:   "",
 								RuleID: 43,
 								Action: "drop",
+							},
+						},
+					},
+				},
+				{
+					Stage: profile.SubStage{
+						Input: profile.StageInput{
+							URI: "/deny4_audit",
+						},
+						Output: profile.ExpectedOutput{
+							TriggeredRules: []int{47},
+							// The deny replaces the backend's status, recorded in
+							// phase 3, in the audit log.
+							AuditLogStatus: new(500),
+							Interruption: &profile.ExpectedInterruption{
+								Status: 500,
+								Data:   "",
+								RuleID: 47,
+								Action: "deny",
 							},
 						},
 					},
@@ -413,9 +431,11 @@ SecRule REQUEST_URI "/drop3$" "phase:3,id:33,log,drop"
 SecRule REQUEST_URI "/redirect4$" "phase:4,id:41,log,status:302,redirect:https://www.example.com"
 SecRule REQUEST_URI "/deny4$" "phase:4,id:42,log,status:500,deny"
 SecRule REQUEST_URI "/drop4$" "phase:4,id:43,log,drop"
-# TX keeps rule 45 in phase 4 with every build tag, see rule 55.
+# TX keeps rules 45 and 47 in phase 4 with every build tag, see rule 55.
 SecRule REQUEST_URI "/drop4_audit$" "phase:1,id:44,pass,nolog,setvar:tx.drop4_audit=1"
 SecRule TX:drop4_audit "@eq 1" "phase:4,id:45,log,drop"
+SecRule REQUEST_URI "/deny4_audit$" "phase:1,id:46,pass,nolog,setvar:tx.deny4_audit=1"
+SecRule TX:deny4_audit "@eq 1" "phase:4,id:47,log,status:500,deny"
 
 SecRule REQUEST_URI "/redirect5$" "phase:5,id:51,log,status:302,redirect:https://www.example.com"
 SecRule REQUEST_URI "/deny5$" "phase:5,id:52,log,status:500,deny"
