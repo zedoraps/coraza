@@ -163,3 +163,58 @@ var _ = profile.RegisterProfile(profile.Profile{
 	},
 	Rules: "SecRuleEngine DetectionOnly\n" + auditLogInterruptionRules,
 })
+
+var _ = profile.RegisterProfile(profile.Profile{
+	Meta: profile.Meta{
+		Author:      "zedoraps",
+		Description: "The audit log prefers an enforced interruption to a would-be one when ctl switches the engine to On",
+		Enabled:     true,
+		Name:        "audit_log_interruption_engine_switch.yaml",
+	},
+	Tests: []profile.Test{
+		{
+			Title: "audit log interruption, DetectionOnly switched to On",
+			Stages: []profile.Stage{
+				{
+					Stage: profile.SubStage{
+						// Rule 1 would deny in DetectionOnly, rule 2 switches the engine
+						// to On, and rule 3 then denies: the audit log names rule 3, the
+						// interruption the client received.
+						Input: profile.StageInput{URI: "/switch_deny"},
+						Output: profile.ExpectedOutput{
+							TriggeredRules: []int{1, 2, 3},
+							AuditLogStatus: 451,
+							AuditLogInterruption: &profile.ExpectedAuditLogInterruption{
+								RuleID: 3, Action: "deny", Status: 451, Phase: 1, Enforced: true,
+							},
+							Interruption: &profile.ExpectedInterruption{RuleID: 3, Action: "deny", Status: 451},
+						},
+					},
+				},
+				{
+					Stage: profile.SubStage{
+						// Nothing denies after the switch: the would-be interruption of
+						// rule 1 is the one recorded.
+						Input: profile.StageInput{URI: "/switch_pass"},
+						Output: profile.ExpectedOutput{
+							TriggeredRules:    []int{1, 2},
+							NonTriggeredRules: []int{3},
+							AuditLogStatus:    200,
+							AuditLogInterruption: &profile.ExpectedAuditLogInterruption{
+								RuleID: 1, Action: "deny", Status: 403, Phase: 1, Enforced: false,
+							},
+						},
+					},
+				},
+			},
+		},
+	},
+	Rules: `
+SecRuleEngine DetectionOnly
+SecAuditEngine On
+SecAuditLogParts ABFHZ
+SecRule REQUEST_URI "@beginsWith /switch_" "id:1,phase:1,log,status:403,deny"
+SecRule REQUEST_URI "@beginsWith /switch_" "id:2,phase:1,pass,nolog,ctl:ruleEngine=On"
+SecRule REQUEST_URI "@streq /switch_deny" "id:3,phase:1,log,status:451,deny"
+`,
+})
