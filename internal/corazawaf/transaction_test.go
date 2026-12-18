@@ -1287,7 +1287,7 @@ func TestRelevantAuditLogging(t *testing.T) {
 				tx.WAF.AuditLogRelevantStatus = regexp.MustCompile(`^(?:5|4[0-9][0-35-9])`)
 			}
 			tx.variables.responseStatus.Set(tt.status)
-			tx.interruption = tt.interruption
+			tx.setInterruption(tt.interruption)
 			tx.AuditEngine = types.AuditEngineRelevantOnly
 			tx.audit = tt.audit
 			tx.ProcessLogging()
