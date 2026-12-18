@@ -6,6 +6,7 @@ package testing
 import (
 	b64 "encoding/base64"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -248,10 +249,11 @@ func (t *Test) OutputErrors() []string {
 		tx, ok := t.transaction.(interface{ AuditLog() *auditlog.Log })
 		if !ok {
 			errors = append(errors, "AuditLogStatus: transaction does not expose its audit log")
-		} else if resp := tx.AuditLog().Transaction_.Response_; resp == nil {
-			// The accessor would return 0 for a missing part F too.
+		} else if al := tx.AuditLog(); !slices.Contains(al.Parts(), types.AuditLogPartResponseHeaders) {
+			// The status would read 0 without part F; part E alone also
+			// allocates the response.
 			errors = append(errors, "AuditLogStatus: the audit log has no part F")
-		} else if got := resp.Status(); got != *want {
+		} else if got := al.Transaction().Response().Status(); got != *want {
 			errors = append(errors, fmt.Sprintf("AuditLogStatus: expected: '%d', got: '%d'", *want, got))
 		}
 	}
