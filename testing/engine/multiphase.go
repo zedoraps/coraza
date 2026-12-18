@@ -368,7 +368,7 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{1, 2},
-							AuditLogStatus: 200,
+							AuditLogStatus: new(200),
 							AuditLogInterruption: &profile.ExpectedAuditLogInterruption{
 								RuleID: 2, Action: "deny", Status: 403, Phase: 5, Enforced: false,
 							},

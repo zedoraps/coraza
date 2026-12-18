@@ -183,7 +183,7 @@ var _ = profile.RegisterProfile(profile.Profile{
 						Input: profile.StageInput{URI: "/switch_deny"},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{1, 2, 3},
-							AuditLogStatus: 451,
+							AuditLogStatus: new(451),
 							AuditLogInterruption: &profile.ExpectedAuditLogInterruption{
 								RuleID: 3, Action: "deny", Status: 451, Phase: 1, Enforced: true,
 							},
@@ -199,7 +199,7 @@ var _ = profile.RegisterProfile(profile.Profile{
 						Output: profile.ExpectedOutput{
 							TriggeredRules:    []int{1, 2},
 							NonTriggeredRules: []int{3},
-							AuditLogStatus:    200,
+							AuditLogStatus:    new(200),
 							AuditLogInterruption: &profile.ExpectedAuditLogInterruption{
 								RuleID: 1, Action: "deny", Status: 403, Phase: 1, Enforced: false,
 							},

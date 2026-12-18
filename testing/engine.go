@@ -244,12 +244,15 @@ func (t *Test) OutputErrors() []string {
 			errors = append(errors, fmt.Sprintf("Expected log to not contain '%s'", lc))
 		}
 	}
-	if want := t.ExpectedOutput.AuditLogStatus; want != 0 {
+	if want := t.ExpectedOutput.AuditLogStatus; want != nil {
 		tx, ok := t.transaction.(interface{ AuditLog() *auditlog.Log })
 		if !ok {
 			errors = append(errors, "AuditLogStatus: transaction does not expose its audit log")
-		} else if got := tx.AuditLog().Transaction().Response().Status(); got != want {
-			errors = append(errors, fmt.Sprintf("AuditLogStatus: expected: '%d', got: '%d'", want, got))
+		} else if resp := tx.AuditLog().Transaction_.Response_; resp == nil {
+			// The accessor would return 0 for a missing part F too.
+			errors = append(errors, "AuditLogStatus: the audit log has no part F")
+		} else if got := resp.Status(); got != *want {
+			errors = append(errors, fmt.Sprintf("AuditLogStatus: expected: '%d', got: '%d'", *want, got))
 		}
 	}
 	if want := t.ExpectedOutput.AuditLogInterruption; want != nil {

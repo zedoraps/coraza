@@ -923,7 +923,8 @@ func TestAuditLogResponseStatusForInterruption(t *testing.T) {
 		{"not interrupted keeps variable", "404", nil, 404},
 		{"request phase interruption", "", &types.Interruption{Action: "deny", Status: 400}, 400},
 		{"response phase interruption", "200", &types.Interruption{Action: "deny", Status: 403}, 403},
-		{"interruption without status keeps variable", "200", &types.Interruption{Action: "drop"}, 200},
+		{"interruption without status keeps variable", "200", &types.Interruption{Action: "deny"}, 200},
+		{"drop sends no response", "200", &types.Interruption{Action: "drop", Status: 403}, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1265,7 +1266,7 @@ func TestRelevantAuditLogging(t *testing.T) {
 // Transaction: when it does, make sure the field is reset on pool reuse, then
 // update wantFields.
 func TestTransactionFieldCount(t *testing.T) {
-	const wantFields = 41
+	const wantFields = 40
 	if got := reflect.TypeFor[Transaction]().NumField(); got != wantFields {
 		t.Fatalf("Transaction has %d fields, want %d. If you added a field, make sure it "+
 			"is reset on pool reuse in newTransaction() (or Close()), then update wantFields.", got, wantFields)

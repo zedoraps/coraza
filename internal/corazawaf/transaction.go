@@ -61,12 +61,6 @@ type Transaction struct {
 	// caused an interruption if the engine was On).
 	detectionOnlyInterruption *types.Interruption
 
-	// interruptionStatus is the status of the first interruption that ended
-	// the transaction before the logging phase, i.e. the status the client
-	// received instead of the backend's. It is 0 when there was none, or when
-	// the interruption was a drop, which sends no response at all.
-	interruptionStatus int
-
 	// enforcedInterruption is the first interruption that ended the
 	// transaction before the logging phase, and enforcedInterruptionPhase the
 	// phase it was raised in. unenforcedInterruption and its phase are the
@@ -381,9 +375,9 @@ func (tx *Transaction) Collection(idx variables.RuleVariable) collection.Collect
 	return collections.Noop
 }
 
-// setInterruption stores the interruption and, unless it is raised in the
-// logging phase, after the response has been sent, the status it gives
-// the client.
+// setInterruption stores the interruption and records it for the audit log:
+// as enforced, unless it is raised in the logging phase, after the response
+// has been sent.
 func (tx *Transaction) setInterruption(interruption *types.Interruption) {
 	tx.setInterruptionInPhase(interruption, tx.lastPhase)
 }
@@ -394,11 +388,7 @@ func (tx *Transaction) setInterruption(interruption *types.Interruption) {
 func (tx *Transaction) setInterruptionInPhase(interruption *types.Interruption, phase types.RulePhase) {
 	tx.interruption = interruption
 	if interruption == nil {
-		tx.interruptionStatus = 0
 		return
-	}
-	if tx.interruptionStatus == 0 && phase != types.PhaseLogging && interruption.Action != "drop" {
-		tx.interruptionStatus = interruption.Status
 	}
 	// An interruption raised in the logging phase comes after the response
 	// was sent and changes nothing for the client.
@@ -1941,15 +1931,7 @@ func (tx *Transaction) AuditLog() *auditlog.Log {
 			if al.Transaction_.Response_ == nil {
 				al.Transaction_.Response_ = &auditlog.TransactionResponse{}
 			}
-			// The status of an interruption raised before the logging phase
-			// replaces the backend's: RESPONSE_STATUS is never set for a
-			// request-phase interruption, and holds the backend's status for
-			// a response-phase one, while the client received the
-			// interruption's status.
-			status, _ := strconv.Atoi(tx.variables.responseStatus.Get())
-			if tx.interruptionStatus != 0 {
-				status = tx.interruptionStatus
-			}
+			status := tx.auditLogResponseStatus()
 			al.Transaction_.Response_.Status_ = status
 			al.Transaction_.Response_.Protocol_ = tx.variables.responseProtocol.Get()
 			al.Transaction_.Response_.Headers_ = tx.variables.responseHeaders.Data()
@@ -2028,6 +2010,28 @@ func (tx *Transaction) AuditLog() *auditlog.Log {
 	}
 
 	return al
+}
+
+// auditLogResponseStatus returns the response status for the audit log (part
+// F), the status the client received. The first interruption enforced
+// before the logging phase replaces the backend's status: RESPONSE_STATUS is
+// never set for a request-phase interruption, and holds the backend's status
+// for a response-phase one. An enforced drop gives 0, in any phase: the
+// connector closes the connection without a response (Caddy aborts the
+// request, as ModSecurity closes the connection); the drop's own status is
+// in part H. A logging-phase interruption comes after the response was sent
+// and changes nothing.
+func (tx *Transaction) auditLogResponseStatus() int {
+	if it := tx.enforcedInterruption; it != nil {
+		if it.Action == "drop" {
+			return 0
+		}
+		if it.Status != 0 {
+			return it.Status
+		}
+	}
+	status, _ := strconv.Atoi(tx.variables.responseStatus.Get())
+	return status
 }
 
 // auditLogInterruption returns the interruption recorded in the audit log:

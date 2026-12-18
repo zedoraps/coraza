@@ -42,7 +42,7 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{2},
-							AuditLogStatus: 403,
+							AuditLogStatus: new(403),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 403,
 								Data:   "",
@@ -59,6 +59,8 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{3},
+							// a drop sends no response
+							AuditLogStatus: new(0),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 403,
 								Data:   "",
@@ -173,6 +175,8 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{23},
+							// a drop sends no response
+							AuditLogStatus: new(0),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 500,
 								Data:   "",
@@ -222,6 +226,8 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{33},
+							// a drop sends no response
+							AuditLogStatus: new(0),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 403,
 								Data:   "",
@@ -255,7 +261,7 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{42},
-							AuditLogStatus: 500,
+							AuditLogStatus: new(500),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 500,
 								Data:   "",
@@ -272,10 +278,31 @@ var _ = profile.RegisterProfile(profile.Profile{
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules: []int{43},
+							// a drop sends no response
+							AuditLogStatus: new(0),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 403,
 								Data:   "",
 								RuleID: 43,
+								Action: "drop",
+							},
+						},
+					},
+				},
+				{
+					Stage: profile.SubStage{
+						Input: profile.StageInput{
+							URI: "/drop4_audit",
+						},
+						Output: profile.ExpectedOutput{
+							TriggeredRules: []int{45},
+							// A response-phase drop sends no response either: the
+							// backend's status, recorded in phase 3, is not logged.
+							AuditLogStatus: new(0),
+							Interruption: &profile.ExpectedInterruption{
+								Status: 403,
+								Data:   "",
+								RuleID: 45,
 								Action: "drop",
 							},
 						},
@@ -323,7 +350,7 @@ var _ = profile.RegisterProfile(profile.Profile{
 							TriggeredRules: []int{55},
 							// A phase 5 deny comes after the response was sent, so
 							// the audit log keeps the backend's status.
-							AuditLogStatus: 200,
+							AuditLogStatus: new(200),
 							Interruption: &profile.ExpectedInterruption{
 								Status: 500,
 								Data:   "",
@@ -386,6 +413,9 @@ SecRule REQUEST_URI "/drop3$" "phase:3,id:33,log,drop"
 SecRule REQUEST_URI "/redirect4$" "phase:4,id:41,log,status:302,redirect:https://www.example.com"
 SecRule REQUEST_URI "/deny4$" "phase:4,id:42,log,status:500,deny"
 SecRule REQUEST_URI "/drop4$" "phase:4,id:43,log,drop"
+# TX keeps rule 45 in phase 4 with every build tag, see rule 55.
+SecRule REQUEST_URI "/drop4_audit$" "phase:1,id:44,pass,nolog,setvar:tx.drop4_audit=1"
+SecRule TX:drop4_audit "@eq 1" "phase:4,id:45,log,drop"
 
 SecRule REQUEST_URI "/redirect5$" "phase:5,id:51,log,status:302,redirect:https://www.example.com"
 SecRule REQUEST_URI "/deny5$" "phase:5,id:52,log,status:500,deny"
