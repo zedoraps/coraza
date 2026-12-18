@@ -334,10 +334,13 @@ SecRule REQUEST_HEADERS:test2 "@streq 456" "id:779, phase:1, log, t:length, t:No
 
 // Values of a repeated urlencoded body parameter share one key string. The
 // per-phase transformation cache must not hand one of them the transformed value
-// of the other, whatever position each rule sees them at: rule 100 sees the GET
-// argument first and the two body values at positions 1 and 2, while rules 101
-// and 102 (a key selector, and a ctl exclusion of the GET argument) see the body
-// values at positions 0 and 1.
+// of the other, whatever position each rule sees them at: rule 100 sees the
+// argument a first and the two dedication[] values at positions 1 and 2, while
+// rules 101 and 102 (a key selector, and a ctl exclusion of a) see the
+// dedication[] values at positions 0 and 1. All three arguments are in the body,
+// whose processor keeps their order, so that the positions are the same under
+// coraza.rule.multiphase_evaluation, which would evaluate a GET argument in
+// phase 1 on its own.
 var _ = profile.RegisterProfile(profile.Profile{
 	Meta: profile.Meta{
 		Author:      "zedoraps",
@@ -352,12 +355,12 @@ var _ = profile.RegisterProfile(profile.Profile{
 				{
 					Stage: profile.SubStage{
 						Input: profile.StageInput{
-							URI:    "/?a=1",
+							URI:    "/",
 							Method: "POST",
 							Headers: map[string]string{
 								"content-type": "application/x-www-form-urlencoded",
 							},
-							Data: "dedication%5B%5D=harmless&dedication%5B%5D=%3CScript%3Ealert(1)%3C%2FScript%3E",
+							Data: "a=1&dedication%5B%5D=harmless&dedication%5B%5D=%3CScript%3Ealert(1)%3C%2FScript%3E",
 						},
 						Output: profile.ExpectedOutput{
 							TriggeredRules:    []int{101, 102},
