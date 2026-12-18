@@ -638,6 +638,7 @@ func TestAuditLogNativeParts(t *testing.T) {
 func TestAuditLogRelevantOnlyWritten(t *testing.T) {
 	tests := []struct {
 		name           string
+		engine         string // SecRuleEngine, On when empty
 		relevantStatus string
 		rules          string
 		uri            string
@@ -682,21 +683,49 @@ SecRule REQUEST_URI "@streq /late" "id:1,phase:1,pass,nolog,setvar:tx.late=1"
 SecRule TX:late "@eq 1" "id:3,phase:5,nolog,status:403,deny"`,
 			uri: "/late",
 		},
+		{
+			// The would-be deny of DetectionOnly before the logging phase makes
+			// the transaction relevant; the client received the backend's 200.
+			name:           "unmarked would-be deny in DetectionOnly",
+			engine:         "DetectionOnly",
+			relevantStatus: "^403$",
+			rules:          `SecRule REQUEST_URI "@streq /would-be" "id:1,phase:1,nolog,status:403,deny"`,
+			uri:            "/would-be",
+			wantStatus:     200,
+			wantInterruption: &auditlog.TransactionInterruption{
+				RuleID_: 1, Action_: "deny", Status_: 403, Phase_: 1, Enforced_: false,
+			},
+		},
+		{
+			// A would-be deny in the logging phase comes after the response
+			// and does not make the transaction relevant either.
+			name:           "unmarked logging phase deny only in DetectionOnly",
+			engine:         "DetectionOnly",
+			relevantStatus: "^403$",
+			rules: `
+SecRule REQUEST_URI "@streq /late" "id:1,phase:1,pass,nolog,setvar:tx.late=1"
+SecRule TX:late "@eq 1" "id:3,phase:5,nolog,status:403,deny"`,
+			uri: "/late",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			engine := tt.engine
+			if engine == "" {
+				engine = "On"
+			}
 			waf := corazawaf.NewWAF()
 			parser := seclang.NewParser(waf)
 			path := filepath.Join(t.TempDir(), "audit.log")
 			if err := parser.FromString(fmt.Sprintf(`
-SecRuleEngine On
+SecRuleEngine %s
 SecAuditEngine RelevantOnly
 SecAuditLogFormat json
 SecAuditLogType serial
 SecAuditLogParts ABFHZ
 SecAuditLog %s
 SecAuditLogRelevantStatus "%s"
-%s`, path, tt.relevantStatus, tt.rules)); err != nil {
+%s`, engine, path, tt.relevantStatus, tt.rules)); err != nil {
 				t.Fatal(err)
 			}
 			tx := waf.NewTransaction()
