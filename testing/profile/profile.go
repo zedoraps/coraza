@@ -67,8 +67,9 @@ type ExpectedOutput struct {
 	Status            any                   `yaml:"status,omitempty"`
 	Interruption      *ExpectedInterruption `yaml:"interruption,omitempty"`
 	// AuditLogStatus is the response status recorded in the audit log
-	// (part F). Zero means it is not checked.
-	AuditLogStatus int `yaml:"audit_log_status,omitempty"`
+	// (part F), which must be present. Nil means it is not checked; zero is
+	// the status of a transaction that sent no response, such as a drop.
+	AuditLogStatus *int `yaml:"audit_log_status,omitempty"`
 	// AuditLogInterruption is the interruption recorded in the audit log
 	// (part H). Nil means it is not checked.
 	AuditLogInterruption *ExpectedAuditLogInterruption `yaml:"audit_log_interruption,omitempty"`

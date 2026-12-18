@@ -234,7 +234,6 @@ func (w *WAF) newTransaction(opts Options) *Transaction {
 	tx.matchedRules = []types.MatchedRule{}
 	tx.interruption = nil
 	tx.detectionOnlyInterruption = nil
-	tx.interruptionStatus = 0
 	tx.enforcedInterruption = nil
 	tx.enforcedInterruptionPhase = 0
 	tx.unenforcedInterruption = nil
