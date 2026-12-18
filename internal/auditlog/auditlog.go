@@ -163,7 +163,8 @@ func (t Transaction) Interruption() *TransactionInterruption {
 }
 
 // TransactionInterruption is the interruption of a transaction: the first
-// one raised, or in DetectionOnly the one that would have been raised.
+// one enforced, or when none was, the first one that was not (the would-be
+// interruption of DetectionOnly, or one raised in the logging phase).
 type TransactionInterruption struct {
 	// RuleID_ is the id of the rule that interrupted; 0 for a body limit.
 	RuleID_ int `json:"rule_id"`

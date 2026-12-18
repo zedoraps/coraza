@@ -69,13 +69,18 @@ type Transaction struct {
 	// the interruption was a drop, which sends no response at all.
 	interruptionStatus int
 
-	// auditInterruption is the first interruption of the transaction, the
-	// would-be one in DetectionOnly, and auditInterruptionPhase the phase it
-	// was raised in. They are kept for the audit log (part H), since
-	// interruption can be replaced by a later logging-phase interruption.
-	auditInterruption         *types.Interruption
-	auditInterruptionPhase    types.RulePhase
-	auditInterruptionEnforced bool
+	// enforcedInterruption is the first interruption that ended the
+	// transaction before the logging phase, and enforcedInterruptionPhase the
+	// phase it was raised in. unenforcedInterruption and its phase are the
+	// first one that did not: the would-be interruption of DetectionOnly, or
+	// one raised in the logging phase. They are kept for the audit log (part
+	// H), since interruption can be replaced by a later logging-phase
+	// interruption, and ctl:ruleEngine can switch DetectionOnly to On after a
+	// would-be interruption.
+	enforcedInterruption        *types.Interruption
+	enforcedInterruptionPhase   types.RulePhase
+	unenforcedInterruption      *types.Interruption
+	unenforcedInterruptionPhase types.RulePhase
 
 	// This is used to store log messages
 	// Deprecated since Coraza 3.0.5: this variable is not used, logdata values are stored in the matched rules
@@ -404,13 +409,16 @@ func (tx *Transaction) setInterruptionInPhase(interruption *types.Interruption, 
 	tx.recordAuditInterruption(interruption, phase, phase != types.PhaseLogging)
 }
 
-// recordAuditInterruption keeps the first interruption, enforced or not, for
-// the audit log.
+// recordAuditInterruption keeps the first enforced and the first unenforced
+// interruption for the audit log.
 func (tx *Transaction) recordAuditInterruption(interruption *types.Interruption, phase types.RulePhase, enforced bool) {
-	if tx.auditInterruption == nil {
-		tx.auditInterruption = interruption
-		tx.auditInterruptionPhase = phase
-		tx.auditInterruptionEnforced = enforced
+	switch {
+	case enforced && tx.enforcedInterruption == nil:
+		tx.enforcedInterruption = interruption
+		tx.enforcedInterruptionPhase = phase
+	case !enforced && tx.unenforcedInterruption == nil:
+		tx.unenforcedInterruption = interruption
+		tx.unenforcedInterruptionPhase = phase
 	}
 }
 
@@ -2085,13 +2093,17 @@ func (tx *Transaction) AuditLog() *auditlog.Log {
 }
 
 // auditLogInterruption returns the interruption recorded in the audit log:
-// the first one of the transaction, or the one that would have happened in
-// DetectionOnly. It is enforced when it actually interrupted the transaction
-// (engine On, or a body limit with SecRequestBodyLimitAction or
-// SecResponseBodyLimitAction Reject) before the logging phase, i.e. before
-// the response was sent.
+// the first one that actually interrupted the transaction (engine On, or a
+// body limit with SecRequestBodyLimitAction or SecResponseBodyLimitAction
+// Reject) before the logging phase, i.e. before the response was sent, and
+// is enforced. Only when there is none, it is the first one that did not:
+// the one that would have happened in DetectionOnly, or one raised in the
+// logging phase.
 func (tx *Transaction) auditLogInterruption() *auditlog.TransactionInterruption {
-	it := tx.auditInterruption
+	it, phase, enforced := tx.enforcedInterruption, tx.enforcedInterruptionPhase, true
+	if it == nil {
+		it, phase, enforced = tx.unenforcedInterruption, tx.unenforcedInterruptionPhase, false
+	}
 	if it == nil {
 		return nil
 	}
@@ -2100,8 +2112,8 @@ func (tx *Transaction) auditLogInterruption() *auditlog.TransactionInterruption 
 		Action_:   it.Action,
 		Status_:   it.Status,
 		Data_:     it.Data,
-		Phase_:    int(tx.auditInterruptionPhase),
-		Enforced_: tx.auditInterruptionEnforced,
+		Phase_:    int(phase),
+		Enforced_: enforced,
 	}
 }
 
