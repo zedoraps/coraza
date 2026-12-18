@@ -1768,10 +1768,14 @@ func (tx *Transaction) ProcessLogging() {
 			status = strconv.Itoa(it.Status)
 		case it != nil:
 			status = strconv.Itoa(tx.auditLogResponseStatus())
-		case tx.IsDetectionOnlyInterrupted():
+		case tx.unenforcedInterruption != nil && tx.unenforcedInterruptionPhase != types.PhaseLogging:
 			// This allows to check for relevant status even in detection only mode.
 			// Fixes https://github.com/corazawaf/coraza/issues/1333
-			status = strconv.Itoa(tx.detectionOnlyInterruption.Status)
+			// Raised before the logging phase, an interruption that was not
+			// enforced is the would-be one of DetectionOnly. One of the logging
+			// phase, including a logging phase rule run early after a plain
+			// allow, comes after the response and does not count.
+			status = strconv.Itoa(tx.unenforcedInterruption.Status)
 		}
 
 		if re == nil || !re.MatchString(status) {
