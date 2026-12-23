@@ -38,6 +38,7 @@ func init() {
 	Register("hexDecode", hexDecode)
 	Register("hexEncode", hexEncode)
 	Register("htmlEntityDecode", htmlEntityDecode)
+	Register("ipv6Net64", ipv6Net64)
 	Register("jsDecode", jsDecode)
 	Register("length", length)
 	Register("lowercase", lowerCase)
