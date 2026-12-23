@@ -35,12 +35,13 @@ Other documents worth knowing:
 | `testing/` | Declarative engine test harness (`profile/`, `engine/`), CRS regression (`coreruleset/`), e2e and ModSecurity comparison suites |
 | `examples/` | Usage examples (e.g. `http-server`) |
 | `experimental/` | Experimental public API: `WAFWithRules`, `WAFCloser`, rule observer |
+| `experimental/persistence/` | `Store` for persistent collections and its in-memory implementation |
 | `experimental/plugins/` | Plugin registration: `RegisterOperator()`, `RegisterTransformation()`, `RegisterAction()`, `RegisterBodyProcessor()`, `RegisterAuditLogWriter()`, `RegisterAuditLogFormatter()` |
 | `experimental/plugins/plugintypes/` | Plugin interfaces: `Operator`, `Transformation`, `Action`, `BodyProcessor`, `TransactionState`, `RuleMetadata` |
 | `experimental/plugins/macro/` | Macro expansion for rule messages and log data |
 | `internal/corazawaf/` | Core `WAF`, `Transaction`, `Rule` and `RuleGroup` implementation |
 | `internal/corazarules/` | Rule metadata and match data implementation |
-| `internal/collections/` | Variable storage implementations: `Map`, `Named`, `Single`, `Sized`, `Concat` |
+| `internal/collections/` | Variable storage implementations: `Map`, `Named`, `Single`, `Sized`, `Concat`, `Persistent` |
 | `internal/operators/` | Built-in operator implementations |
 | `internal/transformations/` | Built-in transformation implementations |
 | `internal/actions/` | Built-in action implementations |

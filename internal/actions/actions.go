@@ -119,6 +119,8 @@ func init() {
 	Register("redirect", redirect)
 	Register("rev", rev)
 	Register("setenv", setenv)
+	Register("setsid", setsid)
+	Register("setuid", setuid)
 	Register("setvar", setvar)
 	Register("severity", severity)
 	Register("skip", skip)
@@ -135,6 +137,12 @@ func Get(name string) (plugintypes.Action, error) {
 	name = strings.ToLower(name)
 	if a, ok := actionmap[name]; ok {
 		return a(), nil
+	}
+	switch name {
+	case "deprecatevar":
+		return nil, errors.New("action deprecatevar is not supported, use expirevar for a window of fixed length")
+	case "setrsc":
+		return nil, errors.New("action setrsc is not supported, use initcol:global=%{REQUEST_FILENAME} unless other rules bind GLOBAL to another key")
 	}
 	return nil, fmt.Errorf("invalid action %q", name)
 }

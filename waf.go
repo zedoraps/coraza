@@ -58,6 +58,10 @@ func NewWAF(config WAFConfig) (WAF, error) {
 		waf.Rules.SetObserver(c.ruleObserver)
 	}
 
+	if c.persistence != nil {
+		waf.Persistence = c.persistence
+	}
+
 	parser := seclang.NewParser(waf)
 
 	if c.fsRoot != nil {
@@ -135,6 +139,7 @@ func NewWAF(config WAFConfig) (WAF, error) {
 	if err := waf.Validate(); err != nil {
 		return nil, err
 	}
+	waf.CheckPersistence()
 
 	initialized = true
 	return wafWrapper{waf: waf}, nil
@@ -194,6 +199,11 @@ func (w wafWrapper) NewTransactionWithOptions(opts corazawaf.Options) types.Tran
 // RulesCount returns the number of rules in this WAF.
 func (w wafWrapper) RulesCount() int {
 	return w.waf.Rules.Count()
+}
+
+// UsesPersistence reports whether a rule changes a persistent collection.
+func (w wafWrapper) UsesPersistence() bool {
+	return w.waf.UsesPersistence()
 }
 
 // Close releases cached resources owned by this WAF instance.

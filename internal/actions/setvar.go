@@ -12,7 +12,10 @@ import (
 	"github.com/corazawaf/coraza/v3/collection"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/macro"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	"github.com/corazawaf/coraza/v3/internal/collections"
+	"github.com/corazawaf/coraza/v3/internal/corazawaf"
 	utils "github.com/corazawaf/coraza/v3/internal/strings"
+	internalvariables "github.com/corazawaf/coraza/v3/internal/variables"
 	"github.com/corazawaf/coraza/v3/types/variables"
 )
 
@@ -20,6 +23,12 @@ import (
 //
 // Description:
 // Creates, removes, or updates a variable. Variable names are **case-insensitive**.
+//
+// The collection is TX, for the current transaction, or a persistent collection: IP, GLOBAL,
+// SESSION or USER, once it is initialized with `initcol`, `setsid` or `setuid`. In a persistent
+// collection `+` and `-` are atomic, so parallel requests are counted exactly, and the result is
+// never below 0. `setvar:ip.timeout=600` keeps the record for 600 seconds after its last change,
+// instead of the time set with `SecCollectionTimeout`.
 //
 // Example:
 // ```seclang
@@ -80,17 +89,20 @@ func (a *setvarFn) Init(_ plugintypes.RuleMetadata, data string) error {
 	var err error
 	key, val, valOk := strings.Cut(data, "=")
 	colKey, colVal, colOk := strings.Cut(key, ".")
-	// Right not it only makes sense to allow setting TX
-	// key is also required
-	if strings.ToUpper(colKey) != "TX" {
-		return errors.New("invalid arguments, expected collection TX")
+	a.collection, err = variables.Parse(colKey)
+	if err != nil || a.collection != variables.TX && !a.collection.Persistent() {
+		return internalvariables.ParseError(colKey, errors.New("invalid arguments, expected collection TX, IP, GLOBAL, SESSION or USER"))
 	}
 	if strings.TrimSpace(colVal) == "" {
 		return errors.New("invalid arguments, expected syntax TX.{key}={value}")
 	}
-	a.collection, err = variables.Parse(colKey)
-	if err != nil {
-		return err
+	if a.collection.Persistent() {
+		if strings.EqualFold(colVal, "timeout") {
+			return a.initTimeout(val)
+		}
+		if err := internalvariables.CheckPersistentWrite(a.collection, colVal); err != nil {
+			return err
+		}
 	}
 	if colOk {
 		macro, err := macro.NewMacro(colVal)
@@ -121,7 +133,7 @@ func (a *setvarFn) Init(_ plugintypes.RuleMetadata, data string) error {
 	a.isRelative = isRelativeChange(val)
 	// A value that starts with the variable's own macro is appended to it.
 	self := "%{" + key + "}"
-	if !a.isRemove && colOk && !strings.Contains(colVal, "%{") && len(val) > len(self) && strings.EqualFold(val[:len(self)], self) {
+	if a.collection == variables.TX && !a.isRemove && colOk && !strings.Contains(colVal, "%{") && len(val) > len(self) && strings.EqualFold(val[:len(self)], self) {
 		if a.rest, err = macro.NewMacro(val[len(self):]); err != nil {
 			return err
 		}
@@ -154,6 +166,10 @@ func saturatingAdd(a, b int) int {
 }
 
 func (a *setvarFn) Evaluate(r plugintypes.RuleMetadata, tx plugintypes.TransactionState) {
+	if a.collection.Persistent() {
+		a.evaluatePersistent(r, tx)
+		return
+	}
 	key := a.key.Expand(tx)
 	if key == "" {
 		// The key is a macro naming an unset variable
@@ -198,6 +214,82 @@ func (a *setvarFn) appendInPlace(tx plugintypes.TransactionState, key string) bo
 	}
 	ap.Append(key, a.rest.Expand(tx))
 	return true
+}
+
+// initTimeout reads the value of ip.timeout, which belongs to the record.
+func (a *setvarFn) initTimeout(val string) error {
+	if a.isRemove || val == "" || isRelativeChange(val) {
+		return errors.New("invalid arguments, expected {collection}.timeout={seconds}")
+	}
+	var err error
+	a.value, err = newSecondsMacro(val)
+	return err
+}
+
+func (a *setvarFn) evaluatePersistent(r plugintypes.RuleMetadata, tx plugintypes.TransactionState) {
+	col, ok := tx.Collection(a.collection).(*collections.Persistent)
+	if !ok {
+		return
+	}
+	value := ""
+	if a.value != nil {
+		value = a.value.Expand(tx)
+	}
+	if a.key == nil {
+		// Without a number the record keeps the time it has.
+		ttl, err := parseSeconds(value)
+		if err == nil {
+			err = col.ExpireVar("", ttl)
+		}
+		persistentResult(r, tx, a.collection, err)
+		return
+	}
+	key, err := expandPersistentName(a.collection, a.key, tx)
+	if key == "" {
+		tx.DebugLogger().Debug().Int("rule_id", r.ID()).Str("var_key", a.key.String()).Msg("setvar key expanded to the empty string, skipping")
+		return
+	}
+	if err != nil {
+		persistentResult(r, tx, a.collection, err)
+		return
+	}
+	tx.DebugLogger().Debug().
+		Str("var_key", key).
+		Str("var_value", value).
+		Int("rule_id", r.ID()).
+		Msg("Action evaluated")
+	switch {
+	case a.isRemove:
+		err = col.RemoveVar(key)
+	case a.isRelative:
+		// An operand that is no integer adds 0, as it does in TX.
+		n, convErr := parseInteger(value[1:])
+		if convErr != nil {
+			n = 0
+		}
+		if value[0] == '-' {
+			n = -max(n, -math.MaxInt)
+		}
+		err = col.AddVar(key, n)
+	default:
+		err = col.SetVar(key, value)
+	}
+	persistentResult(r, tx, a.collection, err)
+}
+
+// PersistentVariable tells the WAF which variable the action changes.
+func (a *setvarFn) PersistentVariable() (variables.RuleVariable, string, corazawaf.PersistentChange) {
+	change := corazawaf.PersistentAssign
+	if a.isRemove {
+		change = corazawaf.PersistentRemove
+	}
+	return a.collection, literalName(a.key), change
+}
+
+// PhaseBound keeps multiphase evaluation from changing a persistent collection before the
+// rules of an earlier phase, or the one that initializes it, ran.
+func (a *setvarFn) PhaseBound() bool {
+	return a.collection.Persistent()
 }
 
 func (a *setvarFn) Type() plugintypes.ActionType {

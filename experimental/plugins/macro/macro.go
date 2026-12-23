@@ -10,6 +10,7 @@ import (
 
 	"github.com/corazawaf/coraza/v3/collection"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	internalvariables "github.com/corazawaf/coraza/v3/internal/variables"
 	"github.com/corazawaf/coraza/v3/types"
 	"github.com/corazawaf/coraza/v3/types/variables"
 )
@@ -185,7 +186,10 @@ func (m *macro) compile(input string) error {
 				varName, key, _ := strings.Cut(currentToken.String(), ".")
 				v, err := variables.Parse(varName)
 				if err != nil {
-					return fmt.Errorf("unknown variable %q", varName)
+					return internalvariables.ParseError(varName, fmt.Errorf("unknown variable %q", varName))
+				}
+				if err := internalvariables.CheckPersistentRead(v, key); err != nil {
+					return err
 				}
 				m.tokens = append(m.tokens, macroToken{
 					text:     currentToken.String(),

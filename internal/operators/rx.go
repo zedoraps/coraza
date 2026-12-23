@@ -6,6 +6,7 @@
 package operators
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"regexp/syntax"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins/macro"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	internalvariables "github.com/corazawaf/coraza/v3/internal/variables"
 )
 
 // Description:
@@ -123,7 +125,12 @@ func newRX(options plugintypes.OperatorOptions) (plugintypes.Operator, error) {
 	if strings.Contains(options.Arguments, "%{") {
 		// A pattern that is not a valid macro (such as a%{2}) stays a plain expression.
 		// An invalid expression such as "(%{" compiles as a macro with no variable.
-		if m, err := macro.NewMacro(options.Arguments); err == nil && m.(interface{ IsExpandable() bool }).IsExpandable() {
+		// A macro that ModSecurity has and Coraza doesn't would never match as a pattern.
+		m, err := macro.NewMacro(options.Arguments)
+		if errors.Is(err, internalvariables.ErrNotSupported) {
+			return nil, err
+		}
+		if err == nil && m.(interface{ IsExpandable() bool }).IsExpandable() {
 			return &rxMacro{macro: m, options: options, cache: map[string]plugintypes.Operator{}}, nil
 		}
 	}

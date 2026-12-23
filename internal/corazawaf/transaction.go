@@ -336,6 +336,12 @@ func (tx *Transaction) Collection(idx variables.RuleVariable) collection.Collect
 		return tx.variables.urlencodedError
 	case variables.URIParseError:
 		return tx.variables.uriParseError
+	case variables.IP, variables.Global, variables.Session, variables.User:
+		return tx.persistentCollection(idx)
+	case variables.Sessionid:
+		return &tx.variables.persistent.sessionid
+	case variables.Userid:
+		return &tx.variables.persistent.userid
 	case variables.ResponseArgs:
 		return tx.variables.responseArgs
 	case variables.ResponseXML:
@@ -2460,6 +2466,7 @@ type TransactionVariables struct {
 	timeSec                      *collections.Single
 	timeWday                     *collections.Single
 	timeYear                     *collections.Single
+	persistent                   *persistentCollections
 }
 
 func NewTransactionVariables() *TransactionVariables {
@@ -2552,6 +2559,7 @@ func NewTransactionVariables() *TransactionVariables {
 	v.timeSec = collections.NewSingle(variables.TimeSec)
 	v.timeWday = collections.NewSingle(variables.TimeWday)
 	v.timeYear = collections.NewSingle(variables.TimeYear)
+	v.persistent = newPersistentCollections()
 
 	// XML is a view over RequestXML that reports matches as XML, not REQUEST_XML.
 	v.xml = collections.NewConcatKeyed(variables.XML, v.requestXML)
@@ -3206,6 +3214,24 @@ func (v *TransactionVariables) All(f func(v variables.RuleVariable, col collecti
 		return
 	}
 	if !f(variables.ArgumentsLimitReached, v.argumentsLimitReached) {
+		return
+	}
+	if !f(variables.IP, &v.persistent.ip) {
+		return
+	}
+	if !f(variables.Global, &v.persistent.global) {
+		return
+	}
+	if !f(variables.Session, &v.persistent.session) {
+		return
+	}
+	if !f(variables.User, &v.persistent.user) {
+		return
+	}
+	if !f(variables.Sessionid, &v.persistent.sessionid) {
+		return
+	}
+	if !f(variables.Userid, &v.persistent.userid) {
 		return
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/corazawaf/coraza/v3/debuglog"
+	"github.com/corazawaf/coraza/v3/experimental/persistence"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/internal/auditlog"
 	"github.com/corazawaf/coraza/v3/internal/environment"
@@ -173,6 +174,15 @@ type WAF struct {
 	// RxPreFilterEnabled controls whether the @rx operator uses
 	// literal pre-filtering. Set by the SecRxPreFilter directive.
 	RxPreFilterEnabled bool
+
+	// Persistence stores the persistent collections
+	Persistence persistence.Store
+
+	// CollectionTimeout is how long a record of a persistent collection is kept
+	// after its last change
+	CollectionTimeout time.Duration
+
+	persistenceReport persistenceReport
 
 	memoizerID uint64
 	memoizer   *memoize.Memoizer
@@ -390,6 +400,8 @@ func NewWAF() *WAF {
 		ArgumentLimit:      1000,
 		UploadFileLimit:    100,
 		RxPreFilterEnabled: defaultRxPreFilterEnabled,
+		Persistence:        persistence.NewMemoryStore(persistence.MemoryOptions{}),
+		CollectionTimeout:  defaultCollectionTimeout,
 	}
 
 	if environment.HasAccessToFS {

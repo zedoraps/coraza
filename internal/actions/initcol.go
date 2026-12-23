@@ -6,26 +6,32 @@ package actions
 import (
 	"strings"
 
+	"github.com/corazawaf/coraza/v3/experimental/plugins/macro"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	"github.com/corazawaf/coraza/v3/internal/corazawaf"
+	internalvariables "github.com/corazawaf/coraza/v3/internal/variables"
+	"github.com/corazawaf/coraza/v3/types/variables"
 )
 
 // Action Group: Non-disruptive
 //
 // Description:
-// Initializes a named persistent collection, either by loading data from storage or by creating a new collection in memory.
-// Collections are loaded into memory on-demand, when the initcol action is executed.
-// A collection will be persisted only if a change was made to it in the course of transaction processing.
-// See the `Persistent Storage` section for further details.
+// Initializes a persistent collection: IP, GLOBAL, SESSION or USER. From then on its variables are those
+// stored under the given key, which other transactions read and change at the same time.
+// Until then the collection is empty, and changes to it are dropped.
+// The first key of a transaction stays; a second `initcol` for the same collection has no effect.
+//
+// An IPv6 client can use any address of its /64, so use the transformation `ipv6Net64` for the
+// key of a client address.
 //
 // Example:
 // ```seclang
-// # Initiates IP address tracking, which is best done in phase 1
-// SecAction "phase:1,id:116,nolog,pass,initcol:ip=%{REMOTE_ADDR}"
+// # Initializes IP address tracking, which is best done in phase 1
+// SecRule REMOTE_ADDR "@unconditionalMatch" "phase:1,id:116,nolog,pass,t:none,t:ipv6Net64,initcol:ip=%{MATCHED_VAR}"
 // ```
 type initcolFn struct {
-	collection string
-	variable   byte
-	key        string
+	collection variables.RuleVariable
+	key        macro.Macro
 }
 
 func (a *initcolFn) Init(_ plugintypes.RuleMetadata, data string) error {
@@ -33,35 +39,35 @@ func (a *initcolFn) Init(_ plugintypes.RuleMetadata, data string) error {
 	if !ok {
 		return ErrInvalidKVArguments
 	}
-
-	a.collection = col
-	a.key = key
-	a.variable = 0x0
-	return nil
+	v, err := internalvariables.ParsePersistent(col)
+	if err != nil {
+		return err
+	}
+	a.collection = v
+	return a.initKey(key)
 }
 
-func (a *initcolFn) Evaluate(_ plugintypes.RuleMetadata, _ plugintypes.TransactionState) {
-	// tx.DebugLogger().Error().Msg("initcol was used but it's not supported", zap.Int("rule", r.Id))
-	/*
-		key := tx.MacroExpansion(a.key)
-		data := tx.WAF.Persistence.Get(a.variable, key)
-		if data == nil {
-			ts := time.Now().UnixNano()
-			tss := strconv.FormatInt(ts, 10)
-			tsstimeout := strconv.FormatInt(ts+(int64(tx.WAF.CollectionTimeout)*1000), 10)
-			data = map[string][]string{
-				"CREATE_TIME":      {tss},
-				"IS_NEW":           {"1"},
-				"KEY":              {key},
-				"LAST_UPDATE_TIME": {tss},
-				"TIMEOUT":          {tsstimeout},
-				"UPDATE_COUNTER":   {"0"},
-				"UPDATE_RATE":      {"0"},
-			}
-		}
-		tx.GetCollection(a.variable).SetData(data)
-		tx.PersistentCollections[a.variable] = key
-	*/
+func (a *initcolFn) initKey(key string) error {
+	if key == "" {
+		return ErrMissingArguments
+	}
+	var err error
+	a.key, err = macro.NewMacro(key)
+	return err
+}
+
+func (a *initcolFn) Evaluate(r plugintypes.RuleMetadata, tx plugintypes.TransactionState) {
+	key := a.key.Expand(tx)
+	if key == "" {
+		tx.DebugLogger().Debug().Int("rule_id", r.ID()).Msg("Persistent collection not initialized, its key is empty")
+		return
+	}
+	tx.(*corazawaf.Transaction).InitCollection(a.collection, key)
+}
+
+// PhaseBound is explained at setvarFn.
+func (a *initcolFn) PhaseBound() bool {
+	return true
 }
 
 func (a *initcolFn) Type() plugintypes.ActionType {

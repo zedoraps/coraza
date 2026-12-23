@@ -4,6 +4,7 @@
 package corazawaf
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3/internal/corazatypes"
@@ -334,6 +335,10 @@ func (r *Rule) ComputeChainMinPhase() {
 		for c := r; c != nil; c = c.Chain {
 			if macroMinPhase := min(c.macroMinPhase, r.Phase_); macroMinPhase > r.chainMinPhase {
 				r.chainMinPhase = macroMinPhase
+			}
+			// Persistent collections change between phases, by this request and by others.
+			if c.phaseBound || slices.ContainsFunc(c.variables, func(v ruleVariableParams) bool { return v.Variable.Persistent() }) {
+				r.chainMinPhase = r.Phase_
 			}
 		}
 		// A chain is never evaluated after its own phase (rulegroup enforces phase <= r.Phase_

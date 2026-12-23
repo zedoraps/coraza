@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/corazawaf/coraza/v3/debuglog"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
@@ -141,7 +142,7 @@ func directiveSecMarker(options *DirectiveOptions) error {
 //
 // Example:
 // ```seclang
-// SecAction "id:100,nolog,phase:1,initcol:RESOURCE=%{REQUEST_FILENAME}"
+// SecAction "id:100,nolog,phase:1,initcol:ip=%{REMOTE_ADDR}"
 // ```
 func directiveSecAction(options *DirectiveOptions) error {
 	if len(options.Opts) == 0 {
@@ -1034,18 +1035,24 @@ func directiveSecConnEngine(options *DirectiveOptions) error {
 	return nil
 }
 
-// Description: Would set how long persistent collection records are retained, in seconds.
+// Description: Sets how long a record of a persistent collection is kept after its last
+// change, in seconds.
+// Default: 3600
 // Syntax: SecCollectionTimeout [SECONDS]
 // ---
-// **Note:** Coraza accepts this directive for compatibility with ModSecurity configurations, but
-// it has no effect.
+// A record with a variable that expires later, because of `expirevar`, is kept until then.
+// `setvar:ip.timeout=600` sets the time for a single record.
 //
 // Example:
 // ```seclang
 // SecCollectionTimeout 600
 // ```
 func directiveSecCollectionTimeout(options *DirectiveOptions) error {
-	// w.CollectionTimeout, _ = strconv.Atoi(opts)
+	seconds, err := strconv.ParseInt(options.Opts, 10, 32)
+	if err != nil || seconds <= 0 {
+		return fmt.Errorf("invalid collection timeout %q: want a positive number of seconds", options.Opts)
+	}
+	options.WAF.CollectionTimeout = time.Duration(seconds) * time.Second
 	return nil
 }
 
@@ -1314,9 +1321,11 @@ func directiveSecAuditEngine(options *DirectiveOptions) error {
 	return err
 }
 
-// Description: Sets the directory where persistent collection data is stored.
+// Description: Would set the directory where persistent collections are stored.
 // Syntax: SecDataDir /path/to/dir
 // ---
+// **Note:** Coraza keeps persistent collections in memory and writes nothing to this directory.
+//
 // Example:
 // ```seclang
 // SecDataDir /tmp/coraza/data

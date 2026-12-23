@@ -16,6 +16,7 @@ import (
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/internal/corazarules"
 	utils "github.com/corazawaf/coraza/v3/internal/strings"
+	internalvariables "github.com/corazawaf/coraza/v3/internal/variables"
 	"github.com/corazawaf/coraza/v3/types"
 	"github.com/corazawaf/coraza/v3/types/variables"
 )
@@ -479,7 +480,8 @@ func (r *Rule) transformMultiMatchArg(arg types.MatchData) ([]string, []error) {
 // the transformation cache. This is about usefulness, not safety: a value that is a
 // fresh string every time is still keyed correctly (see transformationKey), but its
 // entries are never read again. Counts (&VARIABLE) and ARGS_COMBINED_SIZE are a new
-// string on every lookup, and setvar keeps replacing TX values mid-phase.
+// string on every lookup, and setvar keeps replacing TX values mid-phase, as other
+// transactions do with persistent collections.
 // MATCHED_VAR, MATCHED_VAR_NAME, MATCHED_VARS_NAMES and RULE also change during a
 // phase, but rules rarely transform them, so they are left in.
 func transformationCacheable(rv ruleVariableParams) bool {
@@ -490,7 +492,7 @@ func transformationCacheable(rv ruleVariableParams) bool {
 	case variables.TX, variables.ArgsCombinedSize:
 		return false
 	}
-	return true
+	return !rv.Variable.Persistent()
 }
 
 // maxTransformationCacheBytes bounds what the per-phase cache may hold.
@@ -740,6 +742,9 @@ func newSplitRuleVariableParams(half, from variables.RuleVariable, key string, r
 func (r *Rule) AddVariable(v variables.RuleVariable, key string, iscount bool) error {
 	if r == nil {
 		return fmt.Errorf("cannot add a variable to an undefined rule")
+	}
+	if err := internalvariables.CheckPersistentRead(v, key); err != nil {
+		return err
 	}
 	var re *regexp.Regexp
 	if isRegex, rx := hasRegex(key); isRegex {

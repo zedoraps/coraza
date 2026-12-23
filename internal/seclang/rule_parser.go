@@ -15,6 +15,7 @@ import (
 	"github.com/corazawaf/coraza/v3/internal/corazawaf"
 	"github.com/corazawaf/coraza/v3/internal/operators"
 	utils "github.com/corazawaf/coraza/v3/internal/strings"
+	internalvariables "github.com/corazawaf/coraza/v3/internal/variables"
 	"github.com/corazawaf/coraza/v3/types"
 	"github.com/corazawaf/coraza/v3/types/variables"
 )
@@ -88,7 +89,7 @@ func (rp *RuleParser) ParseVariables(vars string) error {
 			}
 			v, err := variables.Parse(string(curVar))
 			if err != nil {
-				return err
+				return internalvariables.ParseError(string(curVar), err)
 			}
 			if curr == 1 && !v.CanBeSelected() {
 				return fmt.Errorf("attempting to select a value inside a non-selectable collection: %s", string(curVar))

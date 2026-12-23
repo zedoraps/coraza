@@ -250,6 +250,18 @@ const (
 	URIParseError = variables.URIParseError
 	// ArgumentsLimitReached is set to 1 when arguments were dropped due to SecArgumentsLimit
 	ArgumentsLimitReached = variables.ArgumentsLimitReached
+	// Sessionid is the key of the SESSION collection
+	Sessionid = variables.Sessionid
+	// Userid is the key of the USER collection
+	Userid = variables.Userid
+	// IP is the persistent collection of a client address
+	IP = variables.IP
+	// Global is the persistent collection for state that isn't about one client
+	Global = variables.Global
+	// Session is the persistent collection of a session
+	Session = variables.Session
+	// User is the persistent collection of a user account
+	User = variables.User
 )
 
 // Parse returns the byte interpretation

@@ -234,6 +234,12 @@ func (v RuleVariable) Name() string {
 		return "URI_PARSE_ERROR"
 	case ArgumentsLimitReached:
 		return "ARGUMENTS_LIMIT_REACHED"
+	case Global:
+		return "GLOBAL"
+	case Session:
+		return "SESSION"
+	case User:
+		return "USER"
 
 	default:
 		return "INVALID_VARIABLE"
@@ -310,6 +316,14 @@ func (v RuleVariable) CanBeSelected() bool {
 	case XML:
 		return true
 	case MultipartPartHeaders:
+		return true
+	case IP:
+		return true
+	case Global:
+		return true
+	case Session:
+		return true
+	case User:
 		return true
 	default:
 		return false
@@ -427,6 +441,9 @@ var rulemapRev = map[string]RuleVariable{
 	"IP":                               IP,
 	"URI_PARSE_ERROR":                  URIParseError,
 	"ARGUMENTS_LIMIT_REACHED":          ArgumentsLimitReached,
+	"GLOBAL":                           Global,
+	"SESSION":                          Session,
+	"USER":                             User,
 }
 
 var errUnknownVariable = errors.New("unknown variable")

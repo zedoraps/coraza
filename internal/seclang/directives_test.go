@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/corazawaf/coraza/v3/debuglog"
 	"github.com/corazawaf/coraza/v3/internal/corazawaf"
@@ -403,6 +404,12 @@ func TestDirectives(t *testing.T) {
 			{"onlymsg", expectErrorOnDirective},
 			{`"a" "b" ARGS`, expectErrorOnDirective},
 			{`"my msg" "ARGS:x"`, func(w *corazawaf.WAF) bool { return w.Rules.Count() == 0 }},
+		},
+		"SecCollectionTimeout": {
+			{"", expectErrorOnDirective},
+			{"0", expectErrorOnDirective},
+			{"1h", expectErrorOnDirective},
+			{"600", func(w *corazawaf.WAF) bool { return w.CollectionTimeout == 10*time.Minute }},
 		},
 		"SecWebAppId": {
 			{"", expectErrorOnDirective},

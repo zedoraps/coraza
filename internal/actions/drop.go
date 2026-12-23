@@ -24,7 +24,9 @@ import (
 // # The following example initiates an IP collection for tracking Basic Authentication attempts.
 // # If the client exceed the threshold of more than 25 attempts in 2 minutes, it will `DROP` the subsequent connections.
 // SecAction phase:1,id:109,initcol:ip=%{REMOTE_ADDR},nolog
-// SecRule ARGS:login "!^$" "nolog,phase:1,id:110,setvar:ip.auth_attempt=+1,deprecatevar:ip.auth_attempt=25/120"
+// SecRule ARGS:login "!^$" "nolog,phase:1,id:110,setvar:ip.auth_attempt=+1"
+// # The first attempt starts the 2 minutes.
+// SecRule &IP:__expire_auth_attempt "@eq 0" "nolog,phase:1,id:112,expirevar:ip.auth_attempt=120"
 // SecRule IP:AUTH_ATTEMPT "@gt 25" "log,drop,phase:1,id:111,msg:'Possible Brute Force Attack'"
 // ```
 type dropFn struct{}

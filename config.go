@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/corazawaf/coraza/v3/debuglog"
+	"github.com/corazawaf/coraza/v3/experimental/persistence"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/internal/corazawaf"
 	"github.com/corazawaf/coraza/v3/types"
@@ -98,6 +99,7 @@ type wafRule struct {
 // We still basically assume 64-bit usage where int are big sizes.
 type wafConfig struct {
 	ruleObserver             func(rule types.RuleMetadata)
+	persistence              persistence.Store
 	rules                    []wafRule
 	auditLog                 *auditLogConfig
 	requestBodyAccess        bool
@@ -126,6 +128,13 @@ func (c *wafConfig) WithRules(rules ...*corazawaf.Rule) WAFConfig {
 func (c *wafConfig) WithRuleObserver(observer func(rule types.RuleMetadata)) WAFConfig {
 	ret := c.clone()
 	ret.ruleObserver = observer
+	return ret
+}
+
+// WithPersistence sets the store of the persistent collections.
+func (c *wafConfig) WithPersistence(store persistence.Store) WAFConfig {
+	ret := c.clone()
+	ret.persistence = store
 	return ret
 }
 

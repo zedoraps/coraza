@@ -272,9 +272,8 @@ SecResponseBodyLimitAction ProcessPartial
 
 # -- Filesystem configuration ------------------------------------------------
 
-# The location where Coraza will keep its persistent data. This default setting
-# is chosen due to all systems have /tmp available however, it
-# too should be updated to a place that other users can't access.
+# Coraza keeps persistent collections in memory and stores nothing here. The
+# directive is accepted for compatibility with ModSecurity.
 #
 SecDataDir /tmp/
 

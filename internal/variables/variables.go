@@ -751,21 +751,28 @@ const (
 	MultipartStrictError
 	// MultipartUnmatchedBoundary kept for compatibility
 	MultipartUnmatchedBoundary
-	// Contains the value set with setsid. See SESSION for a
-	// complete example.
+	// Description: Contains the key of the SESSION collection, as set with setsid.
 	Sessionid
-	// Contains the value set with setuid.
+	// Description: Contains the key of the USER collection, as set with setuid.
 	// ---
 	// ```seclang
 	// # Initialize user tracking
-	// SecAction "nolog,id:84,pass,setuid:%{REMOTE_USER}"
+	// SecAction "phase:2,nolog,id:84,pass,setuid:%{ARGS_POST.username}"
 	//
 	// # Is the current user the administrator?
 	// SecRule USERID "admin" "id:85"
 	// ```
 	Userid
-	// IP is kept for compatibility
-	IP
+	// Description: Persistent collection for a client address, initialized with
+	// initcol. Its variables are shared by all transactions with the same key and
+	// change while a transaction runs. IP:KEY holds the key and IP:__expire_x the time
+	// at which IP:x expires, in seconds since 1970.
+	// ---
+	// ```seclang
+	// SecAction "id:86,phase:1,nolog,pass,initcol:ip=%{REMOTE_ADDR}"
+	// SecRule IP:blocked "@eq 1" "id:87,phase:1,deny,status:429,log,logdata:'%{ip.key}'"
+	// ```
+	IP // CanBeSelected
 	// URIParseError is set to 1 when the request URI could not be parsed by
 	// url.ParseRequestURI (e.g. it contains raw control bytes) or contains a raw "#".
 	// QUERY_STRING and ARGS_GET are populated from a best-effort split on "?" in
@@ -776,4 +783,12 @@ const (
 	// ArgumentsLimitReached is set to 1 when the number of arguments
 	// exceeds the configured SecArgumentsLimit and arguments were dropped.
 	ArgumentsLimitReached
+	// Description: Persistent collection for state that isn't about one client,
+	// initialized with initcol. See IP.
+	Global // CanBeSelected
+	// Description: Persistent collection for a session, initialized with setsid. See IP.
+	Session // CanBeSelected
+	// Description: Persistent collection for a user account, initialized with setuid.
+	// See IP. A limit on it lets anybody lock the account.
+	User // CanBeSelected
 )

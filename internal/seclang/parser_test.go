@@ -415,9 +415,29 @@ func TestSelect(t *testing.T) {
 			expectedError: true,
 		},
 		{
+			name:          "IP built-in that Coraza doesn't have",
+			rule:          `SecRule IP:UPDATE_COUNTER "@gt 5" "id:22"`,
+			expectedError: true,
+		},
+		{
+			name:          "built-in in the pattern of @rx",
+			rule:          `SecRule ARGS "@rx %{IP.TIMEOUT}" "id:23"`,
+			expectedError: true,
+		},
+		{
+			name:          "pattern of @rx that is no macro",
+			rule:          `SecRule ARGS "@rx %{2}%{timeout}" "id:24"`,
+			expectedError: false,
+		},
+		{
+			name:          "RESOURCE",
+			rule:          `SecRule RESOURCE:foo "bar" "id:22"`,
+			expectedError: true,
+		},
+		{
 			name:          "IP",
 			rule:          `SecRule IP:foo "bar" "id:22"`,
-			expectedError: true,
+			expectedError: false,
 		},
 		{
 			name:          "JSON",
