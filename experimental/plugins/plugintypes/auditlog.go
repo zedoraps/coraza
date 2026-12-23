@@ -10,6 +10,12 @@ import (
 	"github.com/corazawaf/coraza/v3/types"
 )
 
+// AuditLogFilter, if set, is given every formatted audit record before the
+// serial writer writes it, and returns what is written instead. A
+// connector sets it once, before it builds a WAF, to keep secrets out of
+// the audit log (coraza-caddy: redact_header, redact_uri).
+var AuditLogFilter func(al AuditLog, record []byte) []byte
+
 // AuditLog represents the main struct for audit log data
 type AuditLog interface {
 	Parts() types.AuditLogParts

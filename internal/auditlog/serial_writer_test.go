@@ -115,3 +115,35 @@ func TestSerialWriterWrites(t *testing.T) {
 		t.Errorf("unexpected error: %s", err.Error())
 	}
 }
+
+func TestSerialWriterAuditLogFilter(t *testing.T) {
+	plugintypes.AuditLogFilter = func(al plugintypes.AuditLog, record []byte) []byte {
+		return []byte(strings.ReplaceAll(string(record), "secret", "for "+al.Transaction().ID()))
+	}
+	t.Cleanup(func() { plugintypes.AuditLogFilter = nil })
+
+	tmp := filepath.Join(t.TempDir(), "audit.log")
+	config := NewConfig()
+	config.Target = tmp
+	config.Formatter = &jsonFormatter{}
+	writer := &serialWriter{}
+	if err := writer.Init(config); err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	al := &Log{Transaction_: Transaction{
+		ID_:      "tx1",
+		Request_: &TransactionRequest{URI_: "/secret"},
+	}}
+	if err := writer.Write(al); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); strings.Contains(got, "secret") || !strings.Contains(got, `"/for tx1"`) {
+		t.Errorf("the record is not the filter's: %s", got)
+	}
+}

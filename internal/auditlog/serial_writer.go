@@ -59,6 +59,10 @@ func (sl *serialWriter) Write(al plugintypes.AuditLog) error {
 		return nil
 	}
 
+	if filter := plugintypes.AuditLogFilter; filter != nil {
+		bts = filter(al, bts)
+	}
+
 	sl.logger.Println(string(bts))
 	return nil
 }
