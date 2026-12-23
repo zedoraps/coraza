@@ -10,7 +10,7 @@ import (
 	"github.com/corazawaf/coraza/v3/testing/profile"
 )
 
-// SecRequestBodyLimit 40 cuts the first body inside its text. The other two
+// SecRequestBodyLimit 40 cuts the first two bodies inside their text. The other two
 // are ended by the client below the limit, inside an entity reference and
 // inside a start tag, and must be rejected.
 var _ = profile.RegisterProfile(profile.Profile{
@@ -37,6 +37,31 @@ var _ = profile.RegisterProfile(profile.Profile{
 						Output: profile.ExpectedOutput{
 							TriggeredRules:    []int{200100, 200101},
 							NonTriggeredRules: []int{200002},
+						},
+					},
+				},
+			},
+		},
+		{
+			Title: "a cut body with an undeclared entity reference is inspected and rejected",
+			Stages: []profile.Stage{
+				{
+					Stage: profile.SubStage{
+						Input: profile.StageInput{
+							URI:    "/upload",
+							Method: "POST",
+							Headers: map[string]string{
+								"Content-Type": "application/xml",
+							},
+							Data: "<param>payload&nbsp;XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX</param>",
+						},
+						Output: profile.ExpectedOutput{
+							TriggeredRules: []int{200100, 200102, 200002},
+							Interruption: &profile.ExpectedInterruption{
+								Status: 400,
+								RuleID: 200002,
+								Action: "deny",
+							},
 						},
 					},
 				},

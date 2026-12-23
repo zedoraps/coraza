@@ -64,9 +64,31 @@ func readXML(reader io.Reader) ([]string, []string, error) {
 // body of small elements under SecRequestBodyLimit holds millions of them. The
 // rest of the body is not read once the limit is passed, so an error after that
 // point is not reported.
+//
+// The body is read leniently first, closing elements named like the void elements
+// of HTML at once. That refuses well-formed XML such as <param>x</param>, so a
+// body with a syntax error is read again strictly. The second result counts only
+// if it passes every check; otherwise the first one stands, with its error and
+// its values. The lenient reading stays first: without it "un<br>ion" loses its
+// joined value without an error.
 func readXMLCut(reader io.Reader, maxDepth, limit int, cutByLimit bool) (attrs, content []string, truncated bool, err error) {
 	var raw bytes.Buffer
-	attrs, content, truncated, err = decodeXML(io.TeeReader(reader, &raw), maxDepth, limit, cutByLimit)
+	body := io.TeeReader(reader, &raw)
+	attrs, content, truncated, err = readXMLOnce(body, &raw, maxDepth, limit, cutByLimit, false)
+	// Cut by the limit, <param>x has text outside the root when read leniently.
+	var syntaxErr *xml.SyntaxError
+	if errors.As(err, &syntaxErr) || (cutByLimit && errors.Is(err, errNotXMLDocument)) {
+		again := io.MultiReader(bytes.NewReader(raw.Bytes()), body)
+		if a, c, t, strictErr := readXMLOnce(again, &raw, maxDepth, limit, cutByLimit, true); strictErr == nil {
+			return a, c, t, nil
+		}
+	}
+	return attrs, content, truncated, err
+}
+
+// readXMLOnce reads the body in one mode. raw holds all that was read of it.
+func readXMLOnce(body io.Reader, raw *bytes.Buffer, maxDepth, limit int, cutByLimit, strict bool) (attrs, content []string, truncated bool, err error) {
+	attrs, content, truncated, err = decodeXML(body, maxDepth, limit, cutByLimit, strict)
 	if truncated {
 		return attrs, content, true, err
 	}
@@ -76,7 +98,7 @@ func readXMLCut(reader io.Reader, maxDepth, limit int, cutByLimit bool) (attrs, 
 	if err != nil || !slices.ContainsFunc(attrs, func(v string) bool { return strings.ContainsAny(v, "\t\r\n") }) {
 		return attrs, content, false, err
 	}
-	normalized, _, _, err := decodeXML(&normalizeSpaceReader{r: &raw}, maxDepth, 0, cutByLimit)
+	normalized, _, _, err := decodeXML(&normalizeSpaceReader{r: bytes.NewReader(raw.Bytes())}, maxDepth, 0, cutByLimit, strict)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -309,7 +331,15 @@ func isXMLSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
-func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string, []string, bool, error) {
+// decodeXML decodes the body. Unless strict is set, it accepts tags that do not
+// match and closes elements named in xml.HTMLAutoClose before their content.
+//
+// With strict set it also refuses what the decoder does not check: a second root,
+// a repeated attribute, and an XML declaration or a DOCTYPE out of place. Some
+// bodies that are not well-formed still pass, such as attributes without white
+// space between them or a prefix that is not declared; their attribute values and
+// text are all returned.
+func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit, strict bool) ([]string, []string, bool, error) {
 	depth := 0
 	var attrs []string
 	var content []string
@@ -337,12 +367,12 @@ func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string
 		reader = guard
 	}
 	dec := xml.NewDecoder(reader)
-	dec.Strict = false
-	dec.AutoClose = xml.HTMLAutoClose
+	dec.Strict = strict
+	dec.AutoClose = xml.HTMLAutoClose // ignored when Strict is set
 	dec.Entity = xml.HTMLEntity
 	var subsetErr error
 	// Token does not check the document shape: track the root and text outside it.
-	var sawRoot, textOutside bool
+	var sawRoot, sawDoctype, textOutside bool
 	// text and tokens hold the text node being read; the decoder splits it at
 	// CDATA sections, comments and processing instructions.
 	var text strings.Builder
@@ -368,6 +398,7 @@ func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string
 		if guard != nil {
 			guard.begin(dec.InputOffset(), limit-len(attrs)-len(content))
 		}
+		start := dec.InputOffset()
 		token, err := dec.Token()
 		if token == nil && guard != nil && guard.cut {
 			// The guard ended the input: whatever the decoder makes of that
@@ -383,12 +414,19 @@ func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string
 		switch tok := token.(type) {
 		case xml.ProcInst:
 			if tok.Target == "xml" {
+				// Only a byte order mark may come before it.
+				if strict && (start != int64(text.Len()) || strings.TrimPrefix(text.String(), "\ufeff") != "") {
+					return nil, nil, false, errors.New("xml: misplaced XML declaration")
+				}
 				if err := checkXMLDecl(string(tok.Inst)); err != nil {
 					return nil, nil, false, err
 				}
 			}
 		case xml.StartElement:
 			flushText()
+			if strict && ((sawRoot && depth == 0) || hasRepeatedAttr(tok.Attr)) {
+				return nil, nil, false, errors.New("xml: second root element or repeated attribute")
+			}
 			sawRoot = true
 			open = append(open, &ownText{})
 			depth++
@@ -440,6 +478,11 @@ func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string
 				}
 			}
 		case xml.Directive:
+			// The decoder takes any <!...> here, with whole elements inside it.
+			if strict && (sawRoot || sawDoctype || !bytes.HasPrefix(tok, []byte("DOCTYPE")) || bytes.ContainsAny(tok, "<>")) {
+				return nil, nil, false, errors.New("xml: malformed or misplaced declaration")
+			}
+			sawDoctype = true
 			// The decoder cannot delimit an internal subset the way an XML parser does,
 			// so the body cannot be inspected as the backend reads it.
 			if subsetErr == nil && bytes.IndexByte(tok, '[') != -1 {
@@ -455,6 +498,20 @@ func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string
 		return attrs, content, false, errNotXMLDocument
 	}
 	return attrs, content, false, nil
+}
+
+// hasRepeatedAttr reports whether two attributes have the same name. The decoder has
+// replaced declared prefixes by their namespace, so this finds a:x next to b:x too
+// when both prefixes stand for one namespace.
+func hasRepeatedAttr(attrs []xml.Attr) bool {
+	if len(attrs) < 2 {
+		return false
+	}
+	seen := make(map[xml.Name]struct{}, len(attrs))
+	for _, attr := range attrs {
+		seen[attr.Name] = struct{}{}
+	}
+	return len(seen) < len(attrs)
 }
 
 // checkXMLDecl refuses a declaration naming an encoding other than UTF-8,

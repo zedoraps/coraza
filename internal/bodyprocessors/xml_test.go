@@ -5,6 +5,7 @@ package bodyprocessors
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"runtime"
 	"slices"
@@ -125,6 +126,73 @@ func TestXMLUnexpectedEOF(t *testing.T) {
 	}
 }
 
+// Elements named like the void elements of HTML are ordinary elements in XML. The
+// malformed rows pin what is read of a body that only a lenient parser accepts.
+func TestXMLVoidElementNames(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		cutByLimit  bool
+		wantAttrs   []string
+		wantContent []string
+		wantErr     bool
+	}{
+		{name: "text and attribute", body: `<r><param a="1">x</param>y</r>`, wantAttrs: []string{"1"}, wantContent: []string{"x", "y"}},
+		{name: "root element", body: `<link>x</link>`, wantContent: []string{"x"}},
+		{name: "nested", body: `<r><meta><param><param>x</param>y</param><n>z</n></meta></r>`, wantContent: []string{"x", "y", "z"}},
+		{name: "end tag without content", body: `<r><br></br>x</r>`, wantContent: []string{"x"}},
+		{name: "end tag after white space", body: "<r><br>\n</br>x</r>", wantContent: []string{"x"}},
+		{name: "upper case", body: `<r><BR>x</BR></r>`, wantContent: []string{"x"}},
+		{name: "namespace prefix", body: `<a:link xmlns:a="u">x</a:link>`, wantAttrs: []string{"u"}, wantContent: []string{"x"}},
+		{name: "text cut by a comment is joined", body: `<param>un<!---->ion</param>`, wantContent: []string{"un", "ion", "union"}},
+		{name: "attribute white space is normalized", body: "<param a='x\ty'>z</param>", wantAttrs: []string{"x\ty", "x y"}, wantContent: []string{"z"}},
+		{name: "root cut by the body limit", body: `<param>x`, cutByLimit: true, wantContent: []string{"x"}},
+		{name: "cut by the body limit later on", body: `<r><param>x</param><b`, cutByLimit: true, wantContent: []string{"x"}},
+		{name: "as deep as the limit", body: `<link><link><link><link>x</link></link></link></link>`, wantContent: []string{"x"}},
+
+		{name: "deeper than the limit", body: `<link><link><link><link><link>x</link></link></link></link></link>`, wantErr: true},
+		{name: "left open, the text around it is joined", body: `<r>un<br>ion</r>`, wantContent: []string{"un", "ion", "union"}},
+		{name: "left open many times is not nesting", body: `<r><br><br><br><br><br>x</r>`, wantContent: []string{"x"}},
+		{name: "left open next to a closed one", body: `<r>un<br>ion<param>x</param></r>`, wantErr: true},
+		{name: "closed in another case", body: `<r><BR>x</br></r>`, wantErr: true},
+		{name: "closed without its prefix", body: `<r><a:link>x</link></r>`, wantErr: true},
+		{name: "ended early by the client", body: `<r><param>x</param>`, wantErr: true},
+		{name: "undeclared entity reference", body: `<param>&nbsp;</param>`, wantErr: true},
+		{name: "second root element", body: `<param>x</param><r/>`, wantErr: true},
+		{name: "repeated attribute", body: `<param a="1" a="2">x</param>`, wantErr: true},
+		{name: "repeated attribute with a prefix", body: `<param b:a="1" b:a="2">x</param>`, wantErr: true},
+		{name: "repeated attribute through two prefixes", body: `<param xmlns:b="u" xmlns:c="u" b:a="1" c:a="2">x</param>`, wantErr: true},
+		{name: "same local name in two namespaces", body: `<param xmlns:b="u" xmlns:c="v" b:a="1" c:a="2" a="3">x</param>`, wantAttrs: []string{"u", "v", "1", "2", "3"}, wantContent: []string{"x"}},
+		{name: "XML declaration after a byte order mark", body: "\ufeff<?xml version=\"1.0\"?><!DOCTYPE param><param>x</param>", wantContent: []string{"\ufeff", "x"}},
+		{name: "XML declaration after the root", body: `<param>x</param><?xml version="1.0"?>`, wantErr: true},
+		{name: "second DOCTYPE", body: `<!DOCTYPE param><!DOCTYPE param><param>x</param>`, wantErr: true},
+		{name: "DOCTYPE inside the root", body: `<param><!DOCTYPE param>x</param>`, wantErr: true},
+		{name: "element hidden in a declaration", body: `<!x <a>hidden</a>><param>x</param>`, wantErr: true},
+		{name: "double hyphen in a comment", body: `<param><!-- a -- b -->x</param>`, wantErr: true},
+		{name: "'<' in an attribute value", body: `<param a="<">x</param>`, wantErr: true},
+		// Not well-formed either, but every value is there for the rules.
+		{name: "no space between attributes", body: `<param a="1"b="2">x</param>`, wantAttrs: []string{"1", "2"}, wantContent: []string{"x"}},
+		{name: "undeclared prefix", body: `<param b:a="1">x</param>`, wantAttrs: []string{"1"}, wantContent: []string{"x"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attrs, content, truncated, err := readXMLCut(gostrings.NewReader(tt.body), 4, 0, tt.cutByLimit)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error: got %v, want an error: %v", err, tt.wantErr)
+			}
+			if truncated {
+				t.Error("truncated without a value limit")
+			}
+			if !slices.Equal(attrs, tt.wantAttrs) {
+				t.Errorf("attribute values: got %q, want %q", attrs, tt.wantAttrs)
+			}
+			if !slices.Equal(content, tt.wantContent) {
+				t.Errorf("text values: got %q, want %q", content, tt.wantContent)
+			}
+		})
+	}
+}
+
 // Not a profile: the claim is about memory growth, which no profile assertion sees.
 // Text cut into many pieces must cost memory linear in its size: doubling the
 // pieces must not quadruple the bytes allocated.
@@ -160,6 +228,10 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // Not a profile: the rows compare the kept values in order and the bytes read
 // from the body, which no profile assertion sees.
 func TestXMLValueLimit(t *testing.T) {
+	var manyAttrs gostrings.Builder
+	for i := range 50000 {
+		fmt.Fprintf(&manyAttrs, " a%d='2'", i)
+	}
 	tests := []struct {
 		name          string
 		body          string
@@ -236,6 +308,23 @@ func TestXMLValueLimit(t *testing.T) {
 			body:        `<r><!-- <x a b c d e f> --><![CDATA[<x a b c d e f>]]></r>`,
 			limit:       2,
 			wantContent: []string{"<x a b c d e f>"},
+		},
+		{
+			name:          "text in elements named like HTML void elements counts",
+			body:          `<r>` + gostrings.Repeat("<param>1</param>", 50000) + `</r>`,
+			limit:         3,
+			wantContent:   []string{"1", "1", "1"},
+			wantTruncated: true,
+			maxRead:       8192,
+		},
+		{
+			name:          "a tag of many attributes after such an element is not read to its end",
+			body:          "<r><param>1</param><b" + manyAttrs.String() + "/></r>",
+			limit:         3,
+			wantAttrs:     []string{"2", "2"},
+			wantContent:   []string{"1"},
+			wantTruncated: true,
+			maxRead:       8192,
 		},
 		{
 			name:          "a tag of many attributes is not read to its end",

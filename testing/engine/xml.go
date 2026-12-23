@@ -178,3 +178,89 @@ SecRule ARGUMENTS_LIMIT_REACHED "@eq 1" "id:200005, phase:2, log, pass"
 SecRule REQBODY_ERROR "!@eq 0" "id:200002, phase:2, log, pass, logdata:'%{reqbody_error_msg}'"
 `,
 })
+
+var _ = profile.RegisterProfile(profile.Profile{
+	Meta: profile.Meta{
+		Author:      "coraza",
+		Description: "XML elements named like HTML void elements are inspected",
+		Enabled:     true,
+		Name:        "postxmlvoidnames.yaml",
+	},
+	Tests: []profile.Test{
+		{
+			Title: "payload in the text of a closed element",
+			Stages: []profile.Stage{{
+				Stage: profile.SubStage{
+					Input: profile.StageInput{
+						URI:     "/",
+						Method:  "POST",
+						Headers: map[string]string{"content-type": "application/xml"},
+						Data:    `<r><param>../../etc/passwd</param></r>`,
+					},
+					Output: profile.ExpectedOutput{
+						TriggeredRules:    []int{101},
+						NonTriggeredRules: []int{102, 200002},
+					},
+				},
+			}},
+		},
+		{
+			Title: "payload in an attribute of an element with content",
+			Stages: []profile.Stage{{
+				Stage: profile.SubStage{
+					Input: profile.StageInput{
+						URI:     "/",
+						Method:  "POST",
+						Headers: map[string]string{"content-type": "application/xml"},
+						Data:    `<r><link href="../../etc/passwd">x</link></r>`,
+					},
+					Output: profile.ExpectedOutput{
+						TriggeredRules:    []int{102},
+						NonTriggeredRules: []int{101, 200002},
+					},
+				},
+			}},
+		},
+		{
+			Title: "payload cut by an element left open",
+			Stages: []profile.Stage{{
+				Stage: profile.SubStage{
+					Input: profile.StageInput{
+						URI:     "/",
+						Method:  "POST",
+						Headers: map[string]string{"content-type": "application/xml"},
+						Data:    `<r>../../etc/pas<br>swd</r>`,
+					},
+					Output: profile.ExpectedOutput{
+						TriggeredRules:    []int{101},
+						NonTriggeredRules: []int{102, 200002},
+					},
+				},
+			}},
+		},
+		{
+			Title: "an element left open next to a closed one is a body error",
+			Stages: []profile.Stage{{
+				Stage: profile.SubStage{
+					Input: profile.StageInput{
+						URI:     "/",
+						Method:  "POST",
+						Headers: map[string]string{"content-type": "application/xml"},
+						Data:    `<r>../../etc/pas<br>swd<param>x</param></r>`,
+					},
+					Output: profile.ExpectedOutput{
+						TriggeredRules:    []int{200002},
+						NonTriggeredRules: []int{101, 102},
+					},
+				},
+			}},
+		},
+	},
+	Rules: `
+SecRequestBodyAccess On
+SecRule REQUEST_HEADERS:content-type "application/xml" "id:100, phase:1, pass, ctl:requestBodyProcessor=XML"
+SecRule XML:/* "@contains /etc/passwd" "id:101, phase:2, log, pass"
+SecRule XML://@* "@contains /etc/passwd" "id:102, phase:2, log, pass"
+SecRule REQBODY_ERROR "!@eq 0" "id:200002, phase:2, log, pass"
+`,
+})
