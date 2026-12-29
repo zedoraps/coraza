@@ -368,6 +368,7 @@ func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string
 		if guard != nil {
 			guard.begin(dec.InputOffset(), limit-len(attrs)-len(content))
 		}
+		start := dec.InputOffset()
 		token, err := dec.Token()
 		if token == nil && guard != nil && guard.cut {
 			// The guard ended the input: whatever the decoder makes of that
@@ -444,6 +445,11 @@ func decodeXML(reader io.Reader, maxDepth, limit int, cutByLimit bool) ([]string
 			// so the body cannot be inspected as the backend reads it.
 			if subsetErr == nil && bytes.IndexByte(tok, '[') != -1 {
 				subsetErr = errors.New("xml: DOCTYPE with an internal subset is not supported")
+			}
+			// Nor any other declaration that holds markup: it reads "<!x <a>y</a>>" as one,
+			// where a lenient parser sees the element. It drops comments, so compare the length.
+			if subsetErr == nil && (bytes.ContainsAny(tok, "<>") || dec.InputOffset()-start != int64(len("<!")+len(tok)+len(">"))) {
+				subsetErr = errors.New("xml: declaration with markup inside is not supported")
 			}
 		}
 	}

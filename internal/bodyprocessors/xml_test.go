@@ -276,3 +276,36 @@ func TestXMLValueLimit(t *testing.T) {
 		})
 	}
 }
+
+// encoding/xml reads everything up to the last ">" of these bodies' declaration as
+// part of it, so the element in it would pass without a rule seeing it.
+func TestXMLDeclarationWithMarkup(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{name: "element", body: `<!x <a>hidden</a>><r/>`, wantErr: true},
+		{name: "element in a DOCTYPE", body: `<!DOCTYPE r <a>hidden</a>><r/>`, wantErr: true},
+		{name: "element inside the root", body: `<r><!x <a>hidden</a>></r>`, wantErr: true},
+		{name: "element in quotes", body: `<!DOCTYPE r "><a>hidden</a><!--"><r/>`, wantErr: true},
+		{name: "element in a comment", body: `<!DOCTYPE r <!-- <a>hidden</a> -->><r/>`, wantErr: true},
+		{name: "text in a comment", body: `<!DOCTYPE r <!-- >hidden -->><r/>`, wantErr: true},
+		{name: "DOCTYPE with a system identifier", body: "<!DOCTYPE r\r\n SYSTEM 'http://example.com/a.dtd'><r>x</r>"},
+		{name: "DOCTYPE with a public identifier", body: `<!DOCTYPE r PUBLIC "-//É//DTD R 1.0//EN" "a.dtd"><r>x</r>`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// With and without a value limit, which changes how the decoder is fed.
+			for _, limit := range []int{0, 10} {
+				_, content, _, err := readXMLCut(gostrings.NewReader(tt.body), 0, limit, false)
+				if (err != nil) != tt.wantErr {
+					t.Errorf("limit %d: got error %v, want an error: %v", limit, err, tt.wantErr)
+				}
+				if !tt.wantErr && !slices.Equal(content, []string{"x"}) {
+					t.Errorf("limit %d: got text %q", limit, content)
+				}
+			}
+		})
+	}
+}
