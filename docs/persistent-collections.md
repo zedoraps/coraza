@@ -93,8 +93,8 @@ twice the limit within a short time.
 
 The rules for failed logins count when the response is known. If a client sends 100 wrong passwords
 at the same time, the application checks all 100, and then the client is blocked. To bound that,
-count each attempt before it reaches the application, and give it back afterwards if it was no
-failure:
+count each attempt before it reaches the application, and give it back when the application has
+answered that it was right:
 
 ```seclang
 SecRule REQUEST_METHOD "@streq POST" "id:100030,phase:1,pass,nolog,chain"
@@ -104,19 +104,27 @@ SecRule TX:login "@eq 1" "id:100031,phase:1,pass,nolog,chain"
     SecRule &IP:__expire_login_tries "@eq 0" "t:none,expirevar:ip.login_tries=600"
 
 SecRule TX:login "@eq 1" "id:100032,phase:1,deny,status:429,log,msg:'Too many logins',chain"
-    SecRule IP:login_tries "@gt 5" "t:none"
+    SecRule IP:login_tries "@gt 5" "t:none,setvar:tx.login=0,setvar:ip.login_tries=-1"
 
 SecRule TX:login "@eq 1" "id:100033,phase:5,pass,nolog,chain"
-    SecRule RESPONSE_STATUS "!@streq 401" "t:none,setvar:ip.login_tries=-1"
+    SecRule RESPONSE_STATUS "@rx ^[23][0-9][0-9]$" "t:none,setvar:ip.login_tries=-1"
 ```
 
-At most 5 attempts are in the application or have failed at any time. The price: a sixth
-simultaneous login from one address is refused even if all are correct. A refused attempt also counts
-until its own phase 5, so of many parallel attempts fewer than 5 may pass. Don't use it for basic
-authentication, where every image of a page is a login.
+The application must answer a wrong password with a 4xx status, such as 401. An attempt without a
+known success counts until the window ends: also one that ends in a server error, that another rule
+refuses in the request phases, or whose client hangs up before the answer. Don't give those back with
+`!@streq 401`: it also matches the empty `RESPONSE_STATUS` of a client that never waits for the
+answer, and that client would have no limit.
+
+So of the attempts that begin in one window, at most 5 are in the application, have failed or have no
+known result. The price: a sixth simultaneous login from one address is refused even if all are
+correct. Rule 100032 gives a refused attempt back at once, but it counts for that moment, so of many
+parallel attempts fewer than 5 may pass. Don't use it for basic authentication, where every image of a
+page is a login.
 
 An attempt that begins in one window and is given back in the next lowers the count of the next. In
-one window at most 5 wrong passwords pass, plus one for each such attempt.
+one window at most 5 wrong passwords pass, plus one for each such attempt. Only a successful login is
+given back late, so that takes a valid account.
 
 ## Rules to know
 

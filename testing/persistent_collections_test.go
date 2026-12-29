@@ -137,6 +137,9 @@ type call struct {
 	ip, method, uri, auth, agent string
 	// status is what the application answers.
 	status int
+	// hangsUp is set if the client is gone before the application answers. The
+	// connector then has no response for the WAF.
+	hangsUp bool
 	// during runs while the application works on the request.
 	during func()
 }
@@ -174,6 +177,9 @@ func send(waf coraza.WAF, c call) int {
 	}
 	if c.during != nil {
 		c.during()
+	}
+	if c.hangsUp {
+		return 0
 	}
 	if it := tx.ProcessResponseHeaders(c.status, "HTTP/1.1"); it != nil {
 		return it.Status
@@ -298,6 +304,41 @@ func TestPersistentFailedLogins(t *testing.T) {
 		}
 		if got := s.ip(client, "login_tries"); got != "0" {
 			t.Errorf("%s tries left after successful logins", got)
+		}
+	})
+	t.Run("guesses without waiting for the answer", func(t *testing.T) {
+		s := newStateful(t, 0, guide(t, guideKey, guideStrict))
+		guess := call{ip: client, method: "POST", uri: "/login", hangsUp: true}
+		for range 5 {
+			s.want(0, guess)
+		}
+		s.want(429, guess)
+		// Refused attempts are given back, those without an answer aren't.
+		if got := s.ip(client, "login_tries"); got != "5" {
+			t.Errorf("%s tries counted", got)
+		}
+		s.sleep(600 * time.Second)
+		if passed := s.parallel(100, guess); passed > 5 {
+			t.Errorf("%d passed a limit of 5", passed)
+		}
+	})
+	t.Run("only a successful login is given back", func(t *testing.T) {
+		for status, want := range map[int]string{200: "0", 204: "0", 302: "0", 303: "0", 400: "1", 401: "1", 403: "1", 429: "1", 500: "1", 502: "1"} {
+			s := newStateful(t, 0, guide(t, guideKey, guideStrict))
+			s.want(status, call{ip: client, method: "POST", uri: "/login", status: status})
+			if got := s.ip(client, "login_tries"); got != want {
+				t.Errorf("%s tries counted after status %d, want %s", got, status, want)
+			}
+		}
+	})
+	t.Run("DetectionOnly gives an attempt back once", func(t *testing.T) {
+		s := newStateful(t, 0, guide(t, guideKey, guideStrict), "SecRuleEngine DetectionOnly")
+		for range 7 {
+			s.want(401, call{ip: client, method: "POST", uri: "/login", status: 401})
+		}
+		s.want(200, call{ip: client, method: "POST", uri: "/login", status: 200})
+		if got := s.ip(client, "login_tries"); got != "5" {
+			t.Errorf("%s tries counted", got)
 		}
 	})
 }
